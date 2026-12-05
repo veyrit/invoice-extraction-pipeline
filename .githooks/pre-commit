@@ -1,0 +1,2 @@
+#!/bin/sh
+exec gitleaks git --pre-commit --staged --redact=100 --verbose --no-color --no-banner

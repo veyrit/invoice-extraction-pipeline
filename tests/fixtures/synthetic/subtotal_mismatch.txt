@@ -1,0 +1,4 @@
+SYNTHETIC INVOICE | USD
+Item A | $60.25
+Item B | $39.75
+Declared subtotal | $101.00

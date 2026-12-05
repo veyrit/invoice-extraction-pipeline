@@ -1,0 +1,11 @@
+[project]
+name = "veyrit-invoice-extraction-pipeline"
+version = "0.1.0.dev1"
+description = "Local, guardrailed extraction and validation of synthetic invoices"
+requires-python = ">=3.13,<3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[tool.setuptools]
+py-modules = ["invoice_pipeline", "invoice_money"]
