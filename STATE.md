@@ -237,3 +237,27 @@ After that local checkpoint, the next slice is the offline 1.0.0 wheel, console
 entry point, isolated install verification, synthetic cold benchmark, production
 README and code-generated architecture SVG. Hosted CI, the Lenovo clean-room
 clone, OBS walkthrough, final claims audit and the GitHub release remain open.
+
+## Step 6 Huawei checkpoint
+
+The Huawei transcript in 210.txt records checkpoint
+`e792d688f4d7f8638617696614f54ca85767978f`. It records 70 passing unit
+tests, 81 mutation kills with clean and restored controls, and 151 CLI
+invocations with reopened SQLite checks. The 12-path static review returned
+`CLEAR` on packet `6106ca418ea3259eeff6b907afa3e1fdba4fb37eadbdbd5c12c7ae54d840063c`.
+The staged and six-commit history scans reported no leaks.
+
+## Step 7 release candidate
+
+The package version is 1.0.0. The local harness builds the wheel from two
+separate source trees and compares the bytes. It runs the installed CLI
+outside the source tree, checks the generated architecture SVG and records a
+synthetic cold-process benchmark. Each host measures elapsed time and peak
+resident memory independently. Compare the wheel SHA-256 and the benchmark
+workload and result identities across hosts. Local wheel bytes, the benchmark
+report and receipt are retained under `.git/flagship2-step7/` after a
+successful Huawei checkpoint.
+
+Public push, hosted tests and secret scan, an independent Debian 13 clone
+on Lenovo, a Huawei walkthrough of roughly 52 seconds, the final claims
+audit and the GitHub v1.0.0 release require their own evidence.

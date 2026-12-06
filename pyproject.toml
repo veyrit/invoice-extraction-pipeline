@@ -1,14 +1,23 @@
+[build-system]
+requires = []
+build-backend = "build_wheel"
+backend-path = ["scripts"]
+
 [project]
 name = "veyrit-invoice-extraction-pipeline"
-version = "0.1.0.dev1"
+version = "1.0.0"
 description = "Local, guardrailed extraction and validation of synthetic invoices"
+readme = "README.md"
 requires-python = ">=3.13,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["pypdf==6.21.4"]
 
-[tool.setuptools]
-py-modules = [
+[project.scripts]
+invoice-pipeline = "invoice_pipeline:main"
+
+[tool.invoice-wheel]
+modules = [
     "invoice_pipeline",
     "invoice_batch",
     "invoice_replay",

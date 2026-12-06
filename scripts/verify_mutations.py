@@ -1,4 +1,4 @@
-"""Prove named tests detect faults in disposable copies of the arithmetic, review-queue and extraction slices."""
+"""Prove named tests detect faults in disposable copies of the arithmetic, review-queue and extraction slices, plus release verification."""
 
 import ast
 import json
@@ -21,6 +21,11 @@ FILES = (
     "tests/test_invoice_tax.py", "tests/fixtures/synthetic/tax_subtotal_half_up.txt",
     "tests/fixtures/synthetic/tax_per_line_half_up.txt",
     "tests/test_invoice_pipeline.py", "tests/fixtures/synthetic/subtotal_mismatch.txt",
+)
+RELEASE_FILES = (
+    "pyproject.toml", "LICENSE", "README.md", "scripts/build_wheel.py", "tests/test_wheel.py",
+    "docs/architecture.svg", "scripts/render_architecture.py", "tests/test_release_controls.py",
+    "scripts/benchmark.py", "tests/test_benchmark.py", "tests/fixtures/synthetic/tax_requires_correction.txt",
 )
 INVOICE = "tests.test_invoice_pipeline.InvoiceTests."
 MONEY_TEST = "tests.test_invoice_pipeline.MoneyTests.test_exact_usd"
@@ -292,6 +297,27 @@ SIX_FAULTS = (
 )
 
 
+WHEEL = "tests.test_wheel.WheelTests."
+RELEASE_FAULTS = (
+    ("scripts/build_wheel.py", "wheel-record-hashes-filenames", "hashlib.sha256(data).digest()",
+     "hashlib.sha256(name.encode()).digest()", WHEEL + "test_record_covers_exact_sources"),
+    ("scripts/build_wheel.py", "wheel-leaks-checkout-mtime",
+     "ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))",
+     'ZipInfo.from_file(root / "pyproject.toml", arcname=name)',
+     WHEEL + "test_reproducible_across_roots_mtimes_and_modes"),
+    ("scripts/benchmark.py", "benchmark-drops-workload-file-hashes",
+     'workload = {"job_sha256": sha256(job_bytes).hexdigest(), "files": files}',
+     'workload = {"job_sha256": sha256(job_bytes).hexdigest()}',
+     "tests.test_benchmark.BenchmarkTests.test_workload_fingerprint"),
+    ("scripts/benchmark.py", "benchmark-ignores-wrong-routing-reason",
+     '(routing["route"], routing["reason_code"]) == (route, reason)', 'routing["route"] == route',
+     "tests.test_benchmark.BenchmarkTests.test_manifest_requires_expected_routing"),
+    ("scripts/render_architecture.py", "diagram-accepts-stale-bytes",
+     "if existing != rendered:", "if False:",
+     "tests.test_release_controls.ArchitectureTests.test_generated_svg_is_reproducible_and_check_is_read_only"),
+)
+
+
 # Replace the rounding decision only. Both mutants retain the original signature and input guards.
 ROUNDING_FAULTS = (
     ("round-ties-down", "numerator // denominator + int(2 * (numerator % denominator) > denominator)"),
@@ -381,12 +407,12 @@ def trial(directory: Path, relative: str, original: str, changed: str,
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="invoice-mutations-") as tmp:
         directory = Path(tmp)
-        for relative in FILES:
+        for relative in (*FILES, *RELEASE_FILES):
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
         edits = [("invoice_pipeline.py", *spec) for spec in FAULTS]
-        edits.extend((*TAX_FAULTS, *QUEUE_FAULTS, *PDF_FAULTS, *REPLAY_FAULTS, *SIX_FAULTS))
+        edits.extend((*TAX_FAULTS, *QUEUE_FAULTS, *PDF_FAULTS, *REPLAY_FAULTS, *SIX_FAULTS, *RELEASE_FAULTS))
         for relative, name, before, after, test_id in edits:
             source = (directory / relative).read_text(encoding="utf-8")
             if source.count(before) != 1:

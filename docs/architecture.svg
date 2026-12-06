@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="554" viewBox="0 0 960 554" role="img" aria-labelledby="title desc">
+<title id="title">Invoice CLI and batch routing</title>
+<desc id="desc">Source bytes and optional extractor JSON enter local validation. Successful arithmetic checks and human review are distinct routes. Both appear in a batch manifest. Only human review can enter the optional SQLite queue.</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+<path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#43586a" stroke-width="1.3"/>
+</marker>
+<style>
+text { font-family: "DejaVu Sans", Arial, sans-serif; fill: #172d3f; }
+.title { font-size: 25px; font-weight: bold; }
+.heading { font-size: 18px; font-weight: bold; }
+.body { font-size: 15px; }
+rect { stroke-width: 1.5; }
+.input { fill: #f4f7fa; stroke: #8397a6; }
+.validator { fill: #f2f7fc; stroke: #517698; }
+.pass { fill: #eaf6f0; stroke: #487b63; }
+.review { fill: #fff5e7; stroke: #9c713b; }
+.store { fill: #fff; stroke: #677c8e; }
+.edge { fill: none; stroke: #43586a; stroke-width: 2; marker-end: url(#arrow); }
+</style>
+</defs>
+<rect width="960" height="554" fill="#fff"/>
+<text x="32" y="41" class="title">Invoice CLI and batch routing</text>
+<path d="M246 133 V171" class="edge"/>
+<path d="M713 133 V171" class="edge"/>
+<path d="M246 306 V347" class="edge"/>
+<path d="M713 306 V347" class="edge"/>
+<path d="M246 417 V466" class="edge"/>
+<path d="M713 417 V466" class="edge"/>
+<path d="M580 417 V441 H419 V466" class="edge"/>
+<rect x="32" y="67" width="430" height="66" rx="8" class="input"/>
+<text x="50" y="94" class="heading">Original invoice</text>
+<text x="50" y="118" class="body">Synthetic USD text or a supported text PDF</text>
+<rect x="498" y="67" width="430" height="66" rx="8" class="input"/>
+<text x="516" y="94" class="heading">Optional replay</text>
+<text x="516" y="118" class="body">Raw JSON proposed by an untrusted extractor</text>
+<rect x="32" y="176" width="896" height="130" rx="8" class="validator"/>
+<text x="50" y="204" class="heading">Local validation</text>
+<text x="50" y="231" class="body">Read line items and declared fields from the source.</text>
+<text x="50" y="253" class="body">For replay, check the JSON schema and match every proposed field to independent source evidence.</text>
+<text x="50" y="281" class="body">For complete records, recompute subtotal, tax and grand total using integer cents.</text>
+<rect x="32" y="352" width="430" height="65" rx="8" class="pass"/>
+<text x="50" y="379" class="heading">arithmetic_checks_passed</text>
+<text x="50" y="403" class="body">Declared figures satisfy the invoice rules.</text>
+<rect x="498" y="352" width="430" height="65" rx="8" class="review"/>
+<text x="516" y="379" class="heading">human_review</text>
+<text x="516" y="403" class="body">Missing, ungrounded or inconsistent evidence</text>
+<rect x="32" y="471" width="430" height="65" rx="8" class="store"/>
+<text x="50" y="498" class="heading">Batch manifest</text>
+<text x="50" y="522" class="body">Source hashes and routing evidence for both routes</text>
+<rect x="498" y="471" width="430" height="65" rx="8" class="store"/>
+<text x="516" y="498" class="heading">SQLite queue, when requested</text>
+<text x="516" y="522" class="body">Original review evidence, notes and final disposition</text>
+</svg>
