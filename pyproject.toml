@@ -5,7 +5,7 @@ description = "Local, guardrailed extraction and validation of synthetic invoice
 requires-python = ">=3.13,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = []
+dependencies = ["pypdf==6.21.4"]
 
 [tool.setuptools]
 py-modules = [
@@ -15,4 +15,8 @@ py-modules = [
     "tax_rounding",
     "review_queue",
     "document_identity",
+    "invoice_errors",
+    "invoice_pdf_reader",
+    "invoice_pdf_layouts",
+    "pdf_money",
 ]

@@ -37,3 +37,5 @@ secrets/
 *.docx
 *.txt
 !/tests/fixtures/synthetic/**/*.txt
+!/tests/fixtures/synthetic/invoice_labeled.pdf
+!/tests/fixtures/synthetic/invoice_table.pdf

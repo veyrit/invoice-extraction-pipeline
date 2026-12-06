@@ -86,7 +86,7 @@ Gitleaks passed and the run reported local checkpoint
 Its receipt was written to
 `.git/flagship2-step2/9db225e383cec2388b45bc46d66bacc8235eb3ac-999d2eaca107a027/receipt.json`.
 
-## Step 3 candidate — local human review queue
+## Completed and verified on Huawei — Step 3
 
 Queue persistence uses SQLite from the Python standard library. An entry
 is identified by the operator's exact source document ID and the SHA-256
@@ -105,26 +105,47 @@ unless the operator requests queue persistence.
 | Same ID and digest with different routing evidence | Error with original evidence and history preserved |
 | Concurrent duplicate submission or failed write | A single complete committed entry on success, and no partial entry on rollback |
 
-Step 3 acceptance requires reopening the database and checking the stored
-diagnostics and history, proving retry behavior and running the regression
-and mutation gates, followed by a static `CLEAR` on the full diff and a
-Gitleaks-guarded local checkpoint. The Huawei harness supplies the observed
-Step 3 result. Hosted CI, Lenovo reproduction and v1.0.0 release evidence
-remain pending.
+The Huawei run recorded in operator transcript 203.txt passed 31 tests and
+31 mutation checks. Reopening the database yielded three keys, two distinct
+digests, and ordered history lengths of 2, 1 and 1. Four concurrent copies of
+one submission created one review entry. The scoped full-diff review returned
+`CLEAR` on nine paths, packet SHA-256
+`89c4e8a1e618b78a86ed16f29ffc4e6f7d84d56d3569df34911a4192c8c548a9`.
+The staged and three-commit Gitleaks scans passed. The local Step 3 checkpoint
+is `1e9f1527ab0a5d879cbe931a53c798c0263193f9`.
 
-## Known edge cases
+## Step 4 candidate — text-based PDF invoices
 
-A declared subtotal a cent above or below the line-item sum is a discrepancy.
-Explicit zero is an amount. Missing or malformed values require a diagnostic.
-Step 2 keeps the subtotal-only check available for the original input layout.
-The full public CLI also checks for the tax method, rate and required totals.
-Unsupported documents and malformed provider output route to human review.
-An unreadable CLI path is an input error. Step 3 uses a local synthetic text
-mock with optional durable review storage. A reviewer note has no approval
-effect. Multi-layout PDF ingestion remains a later deliverable. The mock
-gives no measure of extraction accuracy on real invoices.
+The two checked-in PDFs print the same invoice using different layouts.
+One uses separate description and amount columns. The other prints labels and
+values on individual lines. The expected extraction is USD, line items
+`[5, 5]` cents, declared subtotal `10`, rate `"10"` percent, method
+`SUBTOTAL_HALF_UP`, declared tax `1` and declared grand total `11` cents.
 
-## Exact next atomic step
+The PDF path must call the existing arithmetic validator and preserve every
+diagnostic. A declared tax of 2 with a grand total of 11 must retain
+`TAX_MISMATCH` and `GRAND_TOTAL_COMPONENT_MISMATCH`. Each review uses the
+Step 3 composite key computed from the raw PDF, including bytes which
+do not change the visible document. An exact retry preserves evidence and
+history. Passing invoices skip the review queue.
 
-Verify and checkpoint Step 3 on Huawei. Use the observed result to select
-the next document layout or extraction boundary for the v1.0.0 pipeline.
+| Input | Expected route and primary reason |
+| --- | --- |
+| Matching labeled or tabular invoice | `arithmetic_checks_passed`, `INVOICE_ARITHMETIC_MATCH` |
+| Page with an image XObject | `human_review`, `PDF_IMAGE_CONTENT` |
+| Empty or whitespace-only page | `human_review`, `PDF_EMPTY_TEXT` |
+| Encrypted PDF | `human_review`, `PDF_ENCRYPTED` |
+| Truncated PDF or invalid classic cross-reference | `human_review`, `PDF_MALFORMED` |
+| Unreadable amount or malformed rate | `human_review`, `PDF_INVALID_FIELD` |
+| Syntactically valid, unsupported tax method | `human_review`, `TAX_METHOD_UNSUPPORTED` |
+
+## Acceptance and remaining evidence
+
+The Step 4 harness checks byte-for-byte regeneration, real-file CLI output,
+independently reopened queue records, regressions and mutation kills, the
+staged-secret hook, a scoped static review of the full diff and a protected
+local checkpoint. Its receipt binds the observed local checks to the
+checkpoint and review packet. Hosted Actions and Lenovo Debian 13 clean-room
+execution require their own evidence. These controlled synthetic examples
+measure conformance to the two layouts only. The v1.0.0 claims audit and
+release remain open.

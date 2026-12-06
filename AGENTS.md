@@ -11,6 +11,7 @@ Document the supported layouts and rules against labeled examples. The Step 1
 text layout exercises the subtotal. Step 2 extends it with one invoice-wide
 tax rate, an explicit rounding method, declared tax and a declared grand total.
 Step 3 adds an opt-in local SQLite queue for documents routed to human review.
+Step 4 sends two text-based PDF layouts through the same validator and queue.
 
 Use CPython 3.13 and the MIT license with the notice
 `Copyright (c) 2026 veyrit`. Unit tests, CI and the Lenovo Debian 13
@@ -68,6 +69,35 @@ tax evidence remains unknown. Only a complete, consistent document can emit
 one check. These two methods describe the synthetic invoice contract and
 make no claim about jurisdiction-specific tax obligations.
 
+## Text PDF extraction
+
+The CLI reads the original bytes once. A PDF signature selects the PDF
+reader, and a `.pdf` filename also requests structural validation even if
+the header is damaged. The mock extracts a single USD invoice per file.
+The labeled example has one `label | value` run per row. The tabular example
+has separate text cells under `Description` and `Amount`. Reconstruct rows
+from their printed positions. Preserve line order and require each declared
+field exactly once. The reader and parsers work locally with the pinned
+pure-Python pypdf wheel. No OCR, rasterizer or extraction service is needed.
+
+Both examples declare two five-cent lines at 10% with subtotal-level half-up
+rounding. The validator independently checks a ten-cent subtotal, one-cent tax
+and eleven-cent grand total. Under per-line half-up rounding the same lines
+yield two cents of tax and a twelve-cent grand total.
+
+The supported PDFs use a classic cross-reference table, a flat page tree and
+positioned, printable ASCII text in standard 12-point Helvetica. Page content
+can be uncompressed or use a single FlateDecode filter without predictors.
+The reader accepts up to 1 MiB of input, 256 objects, 16 inspected pages and
+128 KiB of decoded content per page. Extraction requires one invoice page.
+Review other layouts and features, including forms, rotations and fonts
+outside the supported profile. Reject encryption, damaged structure,
+images and pages without usable text. Reject unreadable fields such as
+`$1O0.00`. Preserve the PDF-specific reason and record the complete-file digest
+for a review submission. An extraction failure supplies no monetary evidence.
+A successful extraction with a discrepancy preserves the computed and declared
+amounts from the arithmetic validator.
+
 ## Local review queue
 
 Queue identity has two parts. The operator supplies a stable source document
@@ -107,11 +137,16 @@ place during recovery.
 ## Local checks
 
 Run from the repository root. Bootstrap creates or reuses the repo-local
-CPython 3.13 environment. The first three slices use the standard library.
+CPython 3.13 environment. The PDF reader uses the bundled, hash-locked
+pypdf wheel. Bootstrap verifies the archive and enables it offline. Use
+`-B` for the checks to keep bytecode out of the checkout.
 
 ```sh
 export GIT_PAGER=cat
 python3.13 -I -B scripts/bootstrap.py
+.venv/bin/python -I -B tests/pdf_fixtures.py
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/invoice_table.pdf
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/invoice_labeled.pdf
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -I -B scripts/verify_mutations.py
 .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt

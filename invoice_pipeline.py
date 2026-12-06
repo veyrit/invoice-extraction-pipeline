@@ -1,4 +1,4 @@
-"""Extract a synthetic USD invoice locally and check subtotal, tax and grand total."""
+"""Extract a synthetic USD invoice from text or PDF and check its arithmetic."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from invoice_money import format_usd
+from invoice_errors import DocumentFormatError, PdfReviewError
 from invoice_tax import METHODS, compute_tax, rate_fraction
 
 # The grammar represents at most 16 whole-dollar digits and exactly two cents digits.
@@ -15,10 +16,6 @@ MONEY = r"\$(0|[1-9][0-9]{0,15})\.([0-9]{2})"
 ITEM = re.compile(r"Item [A-Za-z0-9_-]{1,32} \| " + MONEY)
 SUBTOTAL = re.compile(r"Declared subtotal \| " + MONEY)
 MAX_CENTS = 10**18 - 1
-
-
-class DocumentFormatError(ValueError):
-    """The mock cannot unambiguously extract the document."""
 
 
 class Extractor(Protocol):
@@ -36,9 +33,15 @@ def _amount(line: str, pattern: re.Pattern[str]) -> int:
 
 
 class LocalMockExtractor:
-    """Recognize one explicit synthetic text layout. Never call a provider."""
+    """Recognize the supported local text and PDF layouts deterministically."""
+
+    def __init__(self, *, expect_pdf: bool = False):
+        self.expect_pdf = expect_pdf
 
     def extract(self, document: bytes) -> object:
+        if self.expect_pdf or document.startswith(b"%PDF"):
+            from invoice_pdf_layouts import extract_pdf
+            return extract_pdf(document)
         try:
             text = document.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
@@ -118,10 +121,16 @@ def _unsupported() -> dict:
                    "The mock could not extract a complete, unambiguous synthetic USD invoice.")
 
 
+def _pdf_review(error: PdfReviewError) -> dict:
+    return _review(error.code, str(error))
+
+
 def process_subtotal_only(document: bytes, extractor: Extractor) -> dict:
     """Run only the original Step 1 subtotal contract on its three-field record."""
     try:
         record = extractor.extract(document)
+    except PdfReviewError as error:
+        return _pdf_review(error)
     except DocumentFormatError:
         return _unsupported()
     return validate_subtotal(record)
@@ -228,6 +237,8 @@ def validate_invoice(record: object) -> dict:
 def process_invoice(document: bytes, extractor: Extractor) -> dict:
     try:
         record = extractor.extract(document)
+    except PdfReviewError as error:
+        return _invalid_full(_pdf_review(error))
     except DocumentFormatError:
         return _invalid_full(_unsupported())
     return validate_invoice(record)
@@ -252,7 +263,7 @@ def main() -> int:
     except OSError as exc:
         print(f"Cannot read invoice: {exc}", file=sys.stderr)
         return 2
-    result = process_invoice(document, LocalMockExtractor())
+    result = process_invoice(document, LocalMockExtractor(expect_pdf=args.invoice.suffix.lower() == ".pdf"))
     if args.queue is not None and result["route"] == "human_review":
         try:
             check_destination(args.queue, args.invoice)

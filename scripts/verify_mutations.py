@@ -1,4 +1,4 @@
-"""Prove named tests detect faults in disposable copies of the arithmetic and review-queue slices."""
+"""Prove named tests detect faults in disposable copies of the arithmetic, review-queue and PDF slices."""
 
 import ast
 import json
@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "invoice_pipeline.py", "invoice_money.py", "invoice_tax.py", "tax_rounding.py", "tests/__init__.py",
     "review_queue.py", "document_identity.py", "tests/test_review_queue.py",
+    "invoice_errors.py", "invoice_pdf_reader.py", "invoice_pdf_layouts.py", "pdf_money.py", "tests/test_pdf_invoice.py",
+    "tests/pdf_fixtures.py", "tests/fixtures/synthetic/invoice_labeled.pdf", "tests/fixtures/synthetic/invoice_table.pdf",
     "tests/test_invoice_tax.py", "tests/fixtures/synthetic/tax_subtotal_half_up.txt",
     "tests/fixtures/synthetic/tax_per_line_half_up.txt",
     "tests/test_invoice_pipeline.py", "tests/fixtures/synthetic/subtotal_mismatch.txt",
@@ -118,6 +120,50 @@ QUEUE_FAULTS = (
 )
 
 
+PDF = "tests.test_pdf_invoice.PDFInvoiceTests."
+PDF_FAULTS = (
+    ("invoice_pdf_layouts.py", "ignore-label-column", "if len(row) != 1 or row[0][0] != anchor:",
+     "if len(row) != 1:", PDF + "test_layout_geometry_and_nontrivial_line_values"),
+    ("invoice_pdf_layouts.py", "ignore-value-column", "or row[1][0] != right", "",
+     PDF + "test_layout_geometry_and_nontrivial_line_values"),
+    ("invoice_pdf_layouts.py", "guess-unreadable-money", "return pdf_money_cents(text)",
+     'return pdf_money_cents(text.replace("O", "0"))', PDF + "test_recognized_but_degraded_fields_never_become_zero"),
+    ("invoice_pdf_layouts.py", "float-pdf-money", "return pdf_money_cents(text)",
+     "return round(float(text[1:]) * 100)", PDF + "test_recognized_but_degraded_fields_never_become_zero"),
+    ("invoice_pdf_layouts.py", "overwrite-duplicate-pdf-field", "elif label in _SUMMARY and label not in summary:",
+     "elif label in _SUMMARY:", PDF + "test_recognized_but_degraded_fields_never_become_zero"),
+    ("invoice_pdf_layouts.py", "drop-extra-invoice-page", "if len(pages) != 1:", "if not pages:",
+     PDF + "test_unsupported_layouts_never_guess_fields"),
+    ("invoice_pdf_reader.py", "skip-declared-encryption-check", 'if "/Encrypt" in fields:', "if False:",
+     PDF + "test_reader_failures_are_explicit_on_real_pdf_bytes"),
+    ("invoice_pdf_reader.py", "skip-image-resource-check",
+     'if any(_ref_dict(ref).get("/Subtype") == "/Image" for ref in xobjects.values()):', "if False:",
+     PDF + "test_reader_failures_are_explicit_on_real_pdf_bytes"),
+    ("invoice_pdf_reader.py", "accept-empty-page-runs", "if any(not runs for runs in result):", "if False:",
+     PDF + "test_reader_failures_are_explicit_on_real_pdf_bytes"),
+    ("invoice_pdf_reader.py", "skip-cross-reference-validation", "_classic_xref(raw)\n", "pass\n",
+     PDF + "test_reader_failures_are_explicit_on_real_pdf_bytes"),
+    ("invoice_pdf_reader.py", "accept-trailing-compressed-data",
+     "decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail",
+     "decoder.eof and not decoder.unconsumed_tail",
+     PDF + "test_flate_decoding_preserves_text_and_rejects_bad_streams"),
+    ("invoice_pdf_reader.py", "allow-decoded-page-over-limit",
+     "limit = MAX_PAGE_BYTES - used", "limit = MAX_PAGE_BYTES + 1 - used",
+     PDF + "test_flate_decoding_preserves_text_and_rejects_bad_streams"),
+    ("invoice_pipeline.py", "require-extension-despite-valid-pdf-magic",
+     'if self.expect_pdf or document.startswith(b"%PDF"):', 'if self.expect_pdf:',
+     PDF + "test_real_fixtures_share_an_independent_contract"),
+    ("invoice_pipeline.py", "ignore-pdf-extension-on-damaged-file",
+     'LocalMockExtractor(expect_pdf=args.invoice.suffix.lower() == ".pdf")', "LocalMockExtractor()",
+     PDF + "test_reader_failures_are_explicit_on_real_pdf_bytes"),
+    ("invoice_pipeline.py", "hash-pdf-routing-instead-of-bytes",
+     "enqueue_review(args.queue, args.source_document_id, document, result)",
+     'enqueue_review(args.queue, args.source_document_id, json.dumps(result).encode() '
+     'if document.startswith(b"%PDF") else document, result)',
+     PDF + "test_raw_pdf_version_identity_and_independent_histories"),
+)
+
+
 # Replace the rounding decision only. Both mutants retain the original signature and input guards.
 ROUNDING_FAULTS = (
     ("round-ties-down", "numerator // denominator + int(2 * (numerator % denominator) > denominator)"),
@@ -147,7 +193,7 @@ def run_probe(directory: Path, test_id: str) -> dict:
     cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--probe",
            str(directory), test_id]
     completed = subprocess.run(cmd, cwd=directory, capture_output=True, text=True,
-                               check=True, timeout=15)
+                               check=True, timeout=75)
     return json.loads(completed.stdout)
 
 
@@ -211,7 +257,7 @@ def main() -> None:
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
-        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS)
+        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS) + list(PDF_FAULTS)
         for relative, name, before, after, test_id in edits:
             source = (directory / relative).read_text(encoding="utf-8")
             if source.count(before) != 1:
@@ -226,7 +272,7 @@ def main() -> None:
         money = (directory / "invoice_money.py").read_text(encoding="utf-8")
         lossy = "def format_usd(cents: int) -> str:\n    return f'${cents / 100:.2f}'\n"
         trial(directory, "invoice_money.py", money, lossy, "float-display-rounding", MONEY_TEST)
-    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(ROUNDING_FAULTS) + 1
+    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(PDF_FAULTS) + len(ROUNDING_FAULTS) + 1
     print(f"PASS {count} mutations; clean and restored controls passed")
 
 

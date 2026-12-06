@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
-      - name: Bootstrap and verify the local mock
+      - name: Bootstrap and verify the offline invoice pipeline
         run: |
           python -I -B scripts/bootstrap.py
           .venv/bin/python -B -m unittest discover -v
@@ -24,3 +24,5 @@ jobs:
           .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt
           .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt
           .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_per_line_half_up.txt
+          .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/invoice_labeled.pdf
+          .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/invoice_table.pdf
