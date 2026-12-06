@@ -1,4 +1,4 @@
-"""Prove named tests detect faults in disposable copies of the subtotal and tax slices."""
+"""Prove named tests detect faults in disposable copies of the arithmetic and review-queue slices."""
 
 import ast
 import json
@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "invoice_pipeline.py", "invoice_money.py", "invoice_tax.py", "tax_rounding.py", "tests/__init__.py",
+    "review_queue.py", "document_identity.py", "tests/test_review_queue.py",
     "tests/test_invoice_tax.py", "tests/fixtures/synthetic/tax_subtotal_half_up.txt",
     "tests/fixtures/synthetic/tax_per_line_half_up.txt",
     "tests/test_invoice_pipeline.py", "tests/fixtures/synthetic/subtotal_mismatch.txt",
@@ -76,6 +77,46 @@ TAX_FAULTS = (
      'diagnostics.append(_diagnostic("TAX_METHOD_UNSUPPORTED", "The declared tax method is unsupported."))',
      'return "SUBTOTAL_HALF_UP"', TAX + "test_missing_ambiguous_and_unsupported_rules"),
 )
+
+QUEUE = "tests.test_review_queue.ReviewQueueTests."
+RETRY_LOOKUP = ('prior = conn.execute(\n            "SELECT routing_json FROM review_entries '
+                'WHERE source_document_id=? AND content_hash=?", key,')
+EVENT_LOOKUP = "SELECT sequence,kind,note FROM review_events WHERE source_document_id=? AND content_hash=?"
+CONFLICT = 'raise QueueError("different routing evidence already exists for this source ID and content hash")'
+QUEUE_FAULTS = (
+    ("review_queue.py", "hash-normalized-line-endings",
+     "digest = content_sha256(document)",
+     'digest = content_sha256(document.replace(b"\\r\\n", b"\\n"))', QUEUE + "test_modified_bytes_preserve_all_versions"),
+    ("review_queue.py", "ignore-source-id-on-retry",
+     RETRY_LOOKUP, RETRY_LOOKUP.replace("source_document_id=?", "? IS NOT NULL"),
+     QUEUE + "test_distinct_ids_share_only_the_raw_hash"),
+    ("review_queue.py", "ignore-content-hash-on-retry",
+     RETRY_LOOKUP, RETRY_LOOKUP.replace("content_hash=?", "? IS NOT NULL"),
+     QUEUE + "test_modified_bytes_preserve_all_versions"),
+    ("review_queue.py", "lose-annotations-on-retry", CONFLICT,
+     CONFLICT + '\n        else:\n            conn.execute("DELETE FROM review_events '
+     'WHERE source_document_id=? AND content_hash=? AND sequence>1", key)',
+     QUEUE + "test_retry_preserves_original_rows_and_notes"),
+    ("review_queue.py", "mix-histories-across-source-ids", EVENT_LOOKUP,
+     EVENT_LOOKUP.replace("source_document_id=?", "? IS NOT NULL"),
+     QUEUE + "test_distinct_ids_share_only_the_raw_hash"),
+    ("review_queue.py", "mix-histories-across-versions", EVENT_LOOKUP,
+     EVENT_LOOKUP.replace("content_hash=?", "? IS NOT NULL"),
+     QUEUE + "test_modified_bytes_preserve_all_versions"),
+    ("review_queue.py", "ignore-conflicting-retry-evidence",
+     "elif prior[0] != data:", "elif not data:", QUEUE + "test_same_key_conflict_is_atomic"),
+    ("review_queue.py", "commit-entry-before-initial-event",
+     '_add_event(conn, *key, 1, "queued", None)',
+     'conn.commit()\n            conn.execute("BEGIN IMMEDIATE")\n            _add_event(conn, *key, 1, "queued", None)',
+     QUEUE + "test_atomic_initial_event_and_retry"),
+    ("review_queue.py", "skip-hot-journal-recovery",
+     'if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:\n            raise', 'raise',
+     QUEUE + "test_replay_recovers_real_hot_rollback_journal"),
+    ("invoice_pipeline.py", "send-passing-invoice-to-queue",
+     'if args.queue is not None and result["route"] == "human_review":', 'if args.queue is not None:',
+     QUEUE + "test_only_human_review_enters_queue"),
+)
+
 
 # Replace the rounding decision only. Both mutants retain the original signature and input guards.
 ROUNDING_FAULTS = (
@@ -170,7 +211,7 @@ def main() -> None:
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
-        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS)
+        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS)
         for relative, name, before, after, test_id in edits:
             source = (directory / relative).read_text(encoding="utf-8")
             if source.count(before) != 1:
@@ -185,7 +226,7 @@ def main() -> None:
         money = (directory / "invoice_money.py").read_text(encoding="utf-8")
         lossy = "def format_usd(cents: int) -> str:\n    return f'${cents / 100:.2f}'\n"
         trial(directory, "invoice_money.py", money, lossy, "float-display-rounding", MONEY_TEST)
-    count = len(FAULTS) + len(TAX_FAULTS) + len(ROUNDING_FAULTS) + 1
+    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(ROUNDING_FAULTS) + 1
     print(f"PASS {count} mutations; clean and restored controls passed")
 
 

@@ -38,7 +38,7 @@ returned `CLEAR` on packet SHA-256
 `93db0e22085d46c2fdbb57d416b57d245c95fcf7d9e4638b7c727f0a832f1c3c`.
 The transcript reports the local receipt at `.git/flagship2-step1/receipt.json`.
 
-## Step 2 candidate — declared tax method and grand total
+## Completed and verified on Huawei — Step 2
 
 The operator chose both `SUBTOTAL_HALF_UP` and `PER_LINE_HALF_UP`, selected
 only by an explicit invoice declaration. For this synthetic profile all line
@@ -50,10 +50,10 @@ even when the printed figures are consistent. The mock makes no legal tax
 determination.
 
 For two $0.05 lines at 10%, the unrounded tax is half a cent on each line.
-The expected cases below all declare a 10-cent subtotal. All remaining
+The cases below all declared a 10-cent subtotal. All remaining
 amounts in the table are cents.
 
-| Method | Computed tax | Declared tax | Computed grand total | Declared grand total | Expected route |
+| Method | Computed tax | Declared tax | Computed grand total | Declared grand total | Observed route |
 | --- | ---: | ---: | ---: | ---: | --- |
 | `SUBTOTAL_HALF_UP` | 1 | 1 | 11 | 11 | `arithmetic_checks_passed` |
 | `PER_LINE_HALF_UP` | 2 | 2 | 12 | 12 | `arithmetic_checks_passed` |
@@ -68,19 +68,49 @@ leaving the declared grand total at 11. The computed grand total remains 11,
 but the declared components add to 12. The required diagnostics are
 `TAX_MISMATCH` and `GRAND_TOTAL_COMPONENT_MISMATCH`.
 
-Step 2 acceptance requires passing the retained subtotal checks and new
-integration and mutation gates, a static `CLEAR` on the full candidate diff
-and a Gitleaks-guarded local checkpoint. These figures are test expectations.
-The Huawei harness records its observed results separately. Hosted CI,
-Lenovo reproduction and v1.0.0 release evidence remain pending.
-
 The first Huawei Step 2 run (operator transcript 201.txt) passed its 19
 candidate tests and detected 18 deliberate faults. Its mutation driver then
 stopped before checking the remaining faults because it assumed the generated
 rounding function contained exactly one return. The generation contract also
 accepts early returns and if/else branches. That run ended before the static
-review and checkpoint. The recovery tests those valid forms and reruns the
-complete gate on the corrected candidate.
+review and checkpoint.
+
+The recovery run (operator transcript 202.txt) reused the offline CPython
+3.13 environment and generated rounding source. It passed 10 baseline and
+21 candidate tests, killed 21 mutants with clean and restored controls and
+checked 12 CLI cases, including the four above. The synthetic staged-secret
+probe passed. The static agy review returned `CLEAR` on all 13 paths, packet
+SHA-256 `1681940b350202cb6a3a4a01a3ba4404c396d4c93bebd46d3504eae78c7aa1f0`.
+Gitleaks passed and the run reported local checkpoint
+`bfe3e982649de84bc8effaaebe9b293ebaa47fe9`.
+Its receipt was written to
+`.git/flagship2-step2/9db225e383cec2388b45bc46d66bacc8235eb3ac-999d2eaca107a027/receipt.json`.
+
+## Step 3 candidate — local human review queue
+
+Queue persistence uses SQLite from the Python standard library. An entry
+is identified by the operator's exact source document ID and the SHA-256
+digest of the input bytes. A human-review decision stores the complete
+routing evidence and creates its initial history event together. Later
+notes append to that entry's history. A successful arithmetic result stays
+outside the human review queue. The CLI uses the prior stdout-only behavior
+unless the operator requests queue persistence.
+
+| Situation | Required outcome |
+| --- | --- |
+| First review for a document ID and digest | One entry, the full routing evidence and one initial event |
+| Same source replayed after adding a note | Same key, stored evidence and ordered history, with no duplicate event |
+| Same ID, different bytes | Independent entry and history for the new digest |
+| Different ID, identical bytes | Independent entry and history for the new ID |
+| Same ID and digest with different routing evidence | Error with original evidence and history preserved |
+| Concurrent duplicate submission or failed write | A single complete committed entry on success, and no partial entry on rollback |
+
+Step 3 acceptance requires reopening the database and checking the stored
+diagnostics and history, proving retry behavior and running the regression
+and mutation gates, followed by a static `CLEAR` on the full diff and a
+Gitleaks-guarded local checkpoint. The Huawei harness supplies the observed
+Step 3 result. Hosted CI, Lenovo reproduction and v1.0.0 release evidence
+remain pending.
 
 ## Known edge cases
 
@@ -89,13 +119,12 @@ Explicit zero is an amount. Missing or malformed values require a diagnostic.
 Step 2 keeps the subtotal-only check available for the original input layout.
 The full public CLI also checks for the tax method, rate and required totals.
 Unsupported documents and malformed provider output route to human review.
-An unreadable CLI path is an input error. Scope remains a local synthetic
-text mock and a JSON review record on stdout. Durable queue storage and
-multi-layout PDF ingestion are later deliverables. The mock gives no measure
-of extraction accuracy on real invoices.
+An unreadable CLI path is an input error. Step 3 uses a local synthetic text
+mock with optional durable review storage. A reviewer note has no approval
+effect. Multi-layout PDF ingestion remains a later deliverable. The mock
+gives no measure of extraction accuracy on real invoices.
 
 ## Exact next atomic step
 
-Verify and checkpoint Step 2 on Huawei. After that checkpoint, the proposed
-next slice is to persist one human review record locally, preserving the
-diagnostic evidence and proving a replay avoids duplicate queue entries.
+Verify and checkpoint Step 3 on Huawei. Use the observed result to select
+the next document layout or extraction boundary for the v1.0.0 pipeline.

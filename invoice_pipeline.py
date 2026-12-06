@@ -236,13 +236,31 @@ def process_invoice(document: bytes, extractor: Extractor) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("invoice", type=Path)
+    parser.add_argument("--queue", metavar="PATH", help="persist human-review results in this SQLite file")
+    parser.add_argument("--source-document-id", metavar="ID", help="explicit source identifier for --queue")
     args = parser.parse_args()
+    if (args.queue is None) != (args.source_document_id is None):
+        parser.error("--queue and --source-document-id must be supplied together")
+    if args.queue is not None:
+        from review_queue import QueueError, check_destination, enqueue_review, validate_source_document_id
+        try:
+            validate_source_document_id(args.source_document_id)
+        except QueueError as exc:
+            parser.error(str(exc))
     try:
         document = args.invoice.read_bytes()
     except OSError as exc:
         print(f"Cannot read invoice: {exc}", file=sys.stderr)
         return 2
     result = process_invoice(document, LocalMockExtractor())
+    if args.queue is not None and result["route"] == "human_review":
+        try:
+            check_destination(args.queue, args.invoice)
+            receipt = enqueue_review(args.queue, args.source_document_id, document, result)
+        except (QueueError, OSError) as exc:
+            print(f"Cannot persist review: {exc}", file=sys.stderr)
+            return 3
+        result = {**result, "queue": receipt}
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return 0
 

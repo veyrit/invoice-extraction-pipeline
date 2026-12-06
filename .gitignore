@@ -15,6 +15,12 @@ secrets/
 *.pfx
 /data/
 /output/
+*.db
+*.sqlite
+*.sqlite3
+*-journal
+*-wal
+*-shm
 /.cache/
 /build/
 /dist/

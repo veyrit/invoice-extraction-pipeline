@@ -10,6 +10,7 @@ human review queue with a stable diagnostic code and the evidence for it.
 Document the supported layouts and rules against labeled examples. The Step 1
 text layout exercises the subtotal. Step 2 extends it with one invoice-wide
 tax rate, an explicit rounding method, declared tax and a declared grand total.
+Step 3 adds an opt-in local SQLite queue for documents routed to human review.
 
 Use CPython 3.13 and the MIT license with the notice
 `Copyright (c) 2026 veyrit`. Unit tests, CI and the Lenovo Debian 13
@@ -67,10 +68,46 @@ tax evidence remains unknown. Only a complete, consistent document can emit
 one check. These two methods describe the synthetic invoice contract and
 make no claim about jurisdiction-specific tax obligations.
 
+## Local review queue
+
+Queue identity has two parts. The operator supplies a stable source document
+ID, and the pipeline computes a lowercase SHA-256 digest of the exact input
+bytes. IDs are case-sensitive. Preserve the supplied ID, including surrounding
+spaces. Reject blank IDs and NUL characters. A change in line endings changes
+the digest. The same ID with new bytes gets a separate entry and history. The
+same bytes under a different ID also get a separate entry.
+
+For a human-review decision, store the full original routing JSON and append
+the initial `queued` event in one SQLite transaction. Keep all ordered
+diagnostics, reasons, integer amounts and formatted values, including the
+difference between a missing field and an explicit zero. Store the digest
+and ID alongside the evidence. Raw document bytes stay outside the queue.
+Replaying the same pair and routing evidence preserves the existing entry
+and event history. If the routing evidence for an existing pair differs,
+fail and keep the original. A reviewer can append a note to that entry.
+The local `review_queue.get_entry(db_path, source_document_id, content_hash)`
+function reads the routing and ordered events.
+`review_queue.append_note(db_path, source_document_id, content_hash, note)`
+appends a note and returns its sequence number. Notes record text and order
+only. They carry no authenticated author, timestamp, approval or payment action.
+
+Use `--queue` and `--source-document-id` together to request persistence.
+Queue creation targets Linux on a local filesystem supporting no-replace rename.
+Use an existing directory and a queue path separate from the invoice. The
+CLI validates and hashes the same input bytes. Python callers of
+`enqueue_review` supply the routing evidence produced for those bytes.
+For a successful write or replay, the CLI returns its normal review evidence plus a `queue` object with the source ID, hash
+and a boolean `created` field. An arithmetic pass skips the queue. A queue
+write failure gives a nonzero exit without a successful routing record.
+If an interrupted writer leaves a hot rollback journal, a read-only lookup
+can report that recovery is needed. A writable retry on the recognized
+queue lets SQLite recover before the identity lookup. Keep the journal in
+place during recovery.
+
 ## Local checks
 
 Run from the repository root. Bootstrap creates or reuses the repo-local
-CPython 3.13 environment. The first two slices use the standard library.
+CPython 3.13 environment. The first three slices use the standard library.
 
 ```sh
 export GIT_PAGER=cat
@@ -81,6 +118,19 @@ python3.13 -I -B scripts/bootstrap.py
 .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt
 .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_per_line_half_up.txt
 ```
+
+To exercise the queue with a synthetic invoice, create a private local data
+directory and run the same command twice. In a fresh queue, `created` is
+`true` on the first run and `false` on the replay.
+
+```sh
+mkdir -p -m 700 data
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt --queue data/review.sqlite3 --source-document-id SYN-001
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt --queue data/review.sqlite3 --source-document-id SYN-001
+```
+
+Keep the local database and SQLite journal files under `data/`. The decision
+evidence and reviewer notes can include sensitive text. Keep them out of Git.
 
 The Step 1 harness enables the tracked hook in its checkout. In a fresh clone
 with Gitleaks installed, run `git config --local core.hooksPath .githooks` and
