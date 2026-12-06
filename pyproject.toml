@@ -10,6 +10,7 @@ dependencies = ["pypdf==6.21.4"]
 [tool.setuptools]
 py-modules = [
     "invoice_pipeline",
+    "invoice_batch",
     "invoice_replay",
     "invoice_money",
     "invoice_tax",

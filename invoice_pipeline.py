@@ -274,8 +274,80 @@ def _read_replay_source(path: Path, need_digest: bool) -> tuple[bytes, str | Non
         return document, hasher.hexdigest()
 
 
+def _queue_main(argv):
+    from review_queue import QueueError, append_note, inspect_entry, list_entries, record_disposition
+
+    parser = argparse.ArgumentParser(prog="invoice_pipeline queue", description="Inspect and review invoice versions.")
+    commands = parser.add_subparsers(dest="action", required=True)
+    actions = (
+        ("list", "list exact invoice versions and review status"),
+        ("show", "inspect the original routing evidence and ordered events"),
+        ("note", "append a note to an open version"),
+        ("dispose", "close an open version with a required reviewer reason"),
+    )
+    for action, help_text in actions:
+        command = commands.add_parser(action, help=help_text, allow_abbrev=False)
+        command.add_argument("--queue", required=True, type=Path, metavar="DB")
+        if action != "list":
+            command.add_argument("--source-document-id", required=True, metavar="ID")
+            command.add_argument("--content-hash", required=True, metavar="SHA256")
+        if action == "note":
+            command.add_argument("--note", required=True, metavar="TEXT")
+        elif action == "dispose":
+            command.add_argument("--disposition", required=True, choices=("correction_requested", "rejected"))
+            command.add_argument("--reason", required=True, metavar="TEXT")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "list":
+            result = {"entries": list_entries(args.queue)}
+        else:
+            key = (args.queue, args.source_document_id, args.content_hash)
+            if args.action == "show":
+                result = inspect_entry(*key)
+                if result is None:
+                    raise QueueError("unknown review entry")
+            elif args.action == "note":
+                result = {"sequence": append_note(*key, args.note)}
+            else:
+                result = record_disposition(*key, args.disposition, args.reason)
+    except (QueueError, KeyError, OSError) as exc:
+        print(f"Queue operation failed: {exc}", file=sys.stderr)
+        return 3
+    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    return 0
+
+
+def _batch_main(argv):
+    from invoice_batch import BatchError, run_batch
+    from review_queue import QueueError
+
+    parser = argparse.ArgumentParser(prog="invoice_pipeline batch", description="Process a local JSON invoice job.",
+                                     allow_abbrev=False)
+    parser.add_argument("job", type=Path)
+    parser.add_argument("--manifest", required=True, type=Path, metavar="OUTPUT")
+    parser.add_argument("--queue", type=Path, metavar="DB")
+    args = parser.parse_args(argv)
+    try:
+        result = run_batch(args.job, args.manifest, args.queue)
+    except (BatchError, QueueError, OSError) as exc:
+        print(f"Batch operation failed: {exc}", file=sys.stderr)
+        return 3
+    print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:]
+    # The legacy CLI accepts an invoice named "queue" or "batch". Dispatch only
+    # when the arguments select the additional command grammar.
+    if len(argv) >= 2 and argv[0] == "queue" and argv[1] in {"list", "show", "note", "dispose", "-h", "--help"}:
+        return _queue_main(argv[1:])
+    if len(argv) >= 2 and argv[0] == "batch" and (
+        not argv[1].startswith("-") or argv[1] in ("-h", "--help")
+        or any(a == "--manifest" or a.startswith("--manifest=") for a in argv[1:])
+    ):
+        return _batch_main(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog="More commands: queue --help and batch --help.")
     parser.add_argument("invoice", type=Path)
     parser.add_argument("--replay-json", type=Path, metavar="CANDIDATE",
                         help="validate offline structured output against this invoice")

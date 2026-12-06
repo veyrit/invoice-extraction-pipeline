@@ -1,0 +1,6 @@
+{
+  "documents": [
+    {"source_document_id": "SYN-CORRECTION", "invoice": "tax_requires_correction.txt"},
+    {"source_document_id": "SYN-CORRECTION", "invoice": "tax_subtotal_half_up.txt", "replay_json": "replay/match.json"}
+  ]
+}

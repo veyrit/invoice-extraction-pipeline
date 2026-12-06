@@ -206,3 +206,34 @@ The final gates require the public GitHub push, hosted `tests.yml` and
 and benchmark verification, a roughly 52-second Huawei OBS walkthrough, the
 claims audit and the `v1.0.0` GitHub Release. Record measured timing and memory
 as observations from their respective machines.
+
+## Step 5 Huawei checkpoint
+
+Operator transcript 209.txt records the corrected Step 5 checkpoint at
+`67e83ff59bbf9ebbd0af225a0f4124e624094595`. The harness reported 56 passing
+unit tests, 63 mutation kills with clean and restored controls, 108 independent
+CLI invocations, reopened SQLite checks and clean staged and history scans.
+The 12-path static review returned `CLEAR` on packet SHA-256
+`f0c5147c5f588427fd709c4651a180e5a4968e70049a6a6e392339052fad883c`.
+The earlier Step 5 review findings and the revised run have separate evidence.
+
+## Step 6 candidate and local acceptance
+
+The operator chose correction or rejection only. A reviewer supplies an exact,
+nonblank reason for each terminal decision. The queue preserves original
+routing, ordered events and terminal state per source ID and raw content hash.
+The new commands expose list, show, note and dispose. The batch example
+validates two versions of an invoice under the same ID and writes a deterministic
+SHA-256 manifest. A clean correction has an independent arithmetic result.
+
+Step 6 verification exercises the normal CLI, reopens SQLite independently,
+checks version 1 migration and rollback, concurrent decisions and notes,
+manifest reproduction and a retry after interrupted publication. The harness
+checks the scoped diff, unit tests, isolated mutations, legacy replay cases,
+queue and batch CLI evidence, and Gitleaks. A successful run records its actual
+Git child and receipts under `.git/flagship2-step6/` and prints the checkpoint.
+
+After that local checkpoint, the next slice is the offline 1.0.0 wheel, console
+entry point, isolated install verification, synthetic cold benchmark, production
+README and code-generated architecture SVG. Hosted CI, the Lenovo clean-room
+clone, OBS walkthrough, final claims audit and the GitHub release remain open.

@@ -1,0 +1,8 @@
+SYNTHETIC INVOICE | USD
+Item A | $0.05
+Item B | $0.05
+Declared subtotal | $0.10
+Tax method | SUBTOTAL_HALF_UP
+Tax rate | 10%
+Declared tax | $0.02
+Declared grand total | $0.11

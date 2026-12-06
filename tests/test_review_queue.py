@@ -226,8 +226,7 @@ db.execute("PRAGMA cache_size=3")
 db.execute("PRAGMA cache_spill=ON")
 page_size = db.execute("PRAGMA page_size").fetchone()[0]
 db.execute("BEGIN IMMEDIATE")
-db.execute("UPDATE review_entries SET routing_json=? WHERE source_document_id=? AND content_hash=?",
-           ('{"uncommitted":true}', "committed", sys.argv[2]))
+# Oversized uncommitted notes spill pages while leaving the original routing row immutable.
 for sequence in range(3, 35):
     db.execute("INSERT INTO review_events VALUES (?, ?, ?, 'note', ?)",
                ("committed", sys.argv[2], sequence, "x" * (page_size * 3)))

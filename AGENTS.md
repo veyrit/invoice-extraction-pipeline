@@ -229,3 +229,89 @@ has consistent arithmetic and invents a line amount. Explicit queue persistence
 uses the operator's source ID, the whole original invoice digest, and the trusted
 routing result. Multiple rejected packets for the same source pair can have the
 same diagnostic. Queue history records the routing evidence. Raw replay bytes stay outside the queue.
+
+## Inspecting and closing a review
+
+Use `python -m invoice_pipeline queue list --queue DB` for the ordered version
+list. Use `queue show` with the operator's exact source ID and original SHA-256
+to read the original routing payload, full ordered history and current status.
+Inspection opens the existing queue for reading. An open entry accepts notes.
+A disposition closes exactly one version and requires a nonblank reviewer reason.
+These are the only terminal events.
+
+| Disposition | Meaning |
+| --- | --- |
+| `correction_requested` | This version requires correction. Submit the corrected source through the normal validator. |
+| `rejected` | The reviewer rejects this version. |
+
+The source version retains its `human_review` route and all earlier events.
+A repeat of the same disposition and exact reason returns the same event
+sequence. A different reason, a different disposition, or a new note on a
+closed version fails. Re-ingesting the same version with identical routing
+evidence preserves the closure. Conflicting routing evidence fails. A passing
+correction has its own content hash and stays outside the review queue.
+
+New queues use schema version 2. Inspection of a recognized version 1 queue
+does not migrate it. The first valid disposition against a version 1 queue
+upgrades the schema in the same transaction as the terminal event. In version 2,
+SQLite triggers protect routing rows and earlier events from replacement, update
+and deletion. They block further events after a terminal decision. These checks
+apply to the recognized schema on an operator-controlled local filesystem. A migration
+failure rolls back both operations. Earlier program versions recognize only
+the older schema. The Step 6 harness exercises this on disposable queues.
+The CLI records operator-supplied reasons. Access to the SQLite file controls
+who can use it. Dispositions convey no payment or accounting authority.
+
+For the two-version fixture, run the following in the repository root with
+a fresh output directory. The example reads the source hash from the invoice.
+
+```sh
+mkdir -p -m 700 data/step6-example
+db=data/step6-example/review.sqlite
+job=tests/fixtures/synthetic/correction_batch.json
+original=tests/fixtures/synthetic/tax_requires_correction.txt
+version=$(sha256sum "$original" | cut -d' ' -f1)
+.venv/bin/python -B -m invoice_pipeline batch "$job" --manifest data/step6-example/manifest.json --queue "$db"
+.venv/bin/python -B -m invoice_pipeline queue list --queue "$db"
+.venv/bin/python -B -m invoice_pipeline queue note --queue "$db" --source-document-id SYN-CORRECTION --content-hash "$version" --note "Compared the tax line."
+.venv/bin/python -B -m invoice_pipeline queue dispose --queue "$db" --source-document-id SYN-CORRECTION --content-hash "$version" --disposition correction_requested --reason "The invoice declares two cents in tax. The declared method yields one."
+.venv/bin/python -B -m invoice_pipeline queue show --queue "$db" --source-document-id SYN-CORRECTION --content-hash "$version"
+```
+
+The original version finishes with events `queued`, `note` and
+`correction_requested`. The manifest contains two different source hashes for
+`SYN-CORRECTION`. The corrected version passes the arithmetic checks with an
+11-cent grand total. To reproduce the manifest and exercise a closed-version
+retry, rerun the same batch command. An operational failure exits nonzero.
+
+## Batch provenance
+
+A job is a UTF-8 JSON object with one `documents` array. Each entry supplies
+`source_document_id`, `invoice`, and optionally `replay_json`. Relative input
+paths are canonical POSIX paths inside the job directory and must name regular
+files. Input symlinks, absolute paths, parent traversal, duplicate JSON keys
+and duplicate (source ID, content hash) pairs fail the job. The maximum job
+description is 1 MiB. Repeating a source ID with different bytes is supported.
+
+The version 1 manifest orders documents by source ID and then content hash.
+Each row records its relative invoice path, full byte length, SHA-256 and
+complete trusted routing result. A replay row also records the external JSON
+path, byte length and SHA-256. Human decisions and notes live in the queue.
+They do not change the result of validating those bytes.
+
+To verify `manifest_sha256`, remove that member, serialize the remaining
+object with Python `json.dumps(body, sort_keys=True, separators=(",", ":"),
+ensure_ascii=True, allow_nan=False)`, UTF-8 encode and hash those bytes with
+SHA-256. The stored complete manifest uses the same serialization plus a final
+LF. The digest covers the manifest body. It is a content check, with no signer
+identity. Identical inputs, IDs and relative paths reproduce identical bytes
+across processing order, retries and checkout locations.
+
+The pipeline validates all documents, stages a temporary manifest and, if
+requested, commits all review rows in one SQLite transaction. It then publishes
+the manifest at the requested path without replacing different existing bytes.
+Manifest names ending in SQLite's reserved `-journal`, `-wal` and `-shm` suffixes
+are rejected, including when queue storage is omitted.
+An identical existing manifest allows a retry. A crash between queue commit
+and manifest publication can leave the queue committed. Retry the same job
+to complete publication. A queue conflict rolls back all that batch's row changes.

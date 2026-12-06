@@ -14,6 +14,7 @@ FILES = (
     "invoice_pipeline.py", "invoice_money.py", "invoice_tax.py", "tax_rounding.py", "tests/__init__.py",
     "review_queue.py", "document_identity.py", "tests/test_review_queue.py",
     "invoice_replay.py", "tests/test_invoice_replay.py",
+    "invoice_batch.py", "tests/test_dispositions.py", "tests/test_batch_manifest.py",
     "tests/fixtures/synthetic/replay/match.json", "tests/fixtures/synthetic/replay/invented_amounts.json",
     "invoice_errors.py", "invoice_pdf_reader.py", "invoice_pdf_layouts.py", "pdf_money.py", "tests/test_pdf_invoice.py",
     "tests/pdf_fixtures.py", "tests/fixtures/synthetic/invoice_labeled.pdf", "tests/fixtures/synthetic/invoice_table.pdf",
@@ -225,6 +226,72 @@ REPLAY_FAULTS = (
 )
 
 
+DISPOSITION = "tests.test_dispositions.DispositionTests."
+BATCH = "tests.test_batch_manifest.BatchManifestTests."
+SIX_FAULTS = (
+    ("review_queue.py", "disposition-strip-reason",
+     '_text(reason, "reviewer reason")', '_text(reason, "reviewer reason")\n    reason = reason.strip()',
+     DISPOSITION + "test_terminal_policy_and_exact_retry"),
+    ("review_queue.py", "disposition-ignore-retry-reason",
+     'elif (kind, text) != (disposition, reason):', 'elif kind != disposition:',
+     DISPOSITION + "test_terminal_policy_and_exact_retry"),
+    ("review_queue.py", "disposition-ignore-retry-kind",
+     'elif (kind, text) != (disposition, reason):', 'elif text != reason:',
+     DISPOSITION + "test_terminal_policy_and_exact_retry"),
+    ("review_queue.py", "disposition-forget-terminal-on-ingestion",
+     CONFLICT,
+     CONFLICT + '\n        else:\n            conn.execute("DELETE FROM review_events WHERE '
+     'source_document_id=? AND content_hash=? AND kind NOT IN (\'queued\',\'note\')", key)',
+     DISPOSITION + "test_correction_lifecycle_cli"),
+    ("review_queue.py", "disposition-migration-drop-notes",
+     'sequence,kind,note FROM legacy_review_events"', "sequence,kind,note FROM legacy_review_events WHERE kind='queued'\"",
+     DISPOSITION + "test_legacy_read_and_transactional_upgrade"),
+    ("review_queue.py", "disposition-list-crosses-version-boundary",
+     'AND v.content_hash=e.content_hash ORDER BY v.sequence DESC LIMIT 1)',
+     'ORDER BY v.sequence DESC LIMIT 1)',
+     DISPOSITION + "test_composite_key_isolation_and_list_order"),
+    ("review_queue.py", "disposition-allow-notes-after-closure",
+     'AND kind IN {_TERMINAL_SQL}); ', 'AND kind IN {_TERMINAL_SQL} AND 0); ',
+     DISPOSITION + "test_terminal_policy_and_exact_retry"),
+    ("review_queue.py", "disposition-permit-raw-accepted-event",
+     '_TERMINAL_SQL = "(\'correction_requested\',\'rejected\')"', '_TERMINAL_SQL = "(\'correction_requested\',\'rejected\',\'accepted\')"',
+     DISPOSITION + "test_storage_enforces_immutable_history"),
+    ("review_queue.py", "disposition-permit-raw-blank-reason",
+     'length(trim(note,{_WHITESPACE})) > 0', 'length(note) > 0',
+     DISPOSITION + "test_storage_enforces_immutable_history"),
+    ("review_queue.py", "disposition-permit-routing-rewrite",
+     'BEFORE UPDATE ON review_entries', 'BEFORE UPDATE OF content_hash ON review_entries',
+     DISPOSITION + "test_storage_enforces_immutable_history"),
+    ("invoice_batch.py", "batch-ignore-version-order",
+     'rows.sort(key=lambda row: (row["source_document_id"], row["content_hash"]))',
+     'rows.sort(key=lambda row: row["source_document_id"])',
+     BATCH + "test_manifest_hashes_order_and_reproducibility"),
+    ("invoice_batch.py", "batch-hash-only-source-digests",
+     'hashlib.sha256(_canonical(body)).hexdigest()',
+     'hashlib.sha256(_canonical([row["content_hash"] for row in rows])).hexdigest()',
+     BATCH + "test_manifest_hashes_order_and_reproducibility"),
+    ("invoice_batch.py", "batch-use-invoice-hash-for-replay",
+     '"sha256": payload_hash', '"sha256": content_hash',
+     BATCH + "test_manifest_hashes_order_and_reproducibility"),
+    ("invoice_batch.py", "batch-hash-prefix-only",
+     'hasher.update(block)', 'pass',
+     BATCH + "test_oversized_replay_uses_complete_input_hashes"),
+    ("invoice_batch.py", "batch-admit-duplicate-source-version",
+     'if key in keys:', 'if False:',
+     BATCH + "test_input_identity_and_destination_collisions"),
+    ("invoice_batch.py", "batch-trust-existing-manifest",
+     'if stream.read(len(encoded) + 1) != encoded:', 'if False:',
+     BATCH + "test_input_identity_and_destination_collisions"),
+    ("invoice_batch.py", "batch-admit-unbound-sidecar-manifest",
+     'if manifest.name.endswith(SIDECARS):', 'if queue_path is not None and manifest.name.endswith(SIDECARS):',
+     BATCH + "test_input_identity_and_destination_collisions"),
+    ("invoice_batch.py", "batch-commit-each-review-separately",
+     '_enqueue_batch(queue_path, reviews)',
+     'for review in reviews:\n                    _enqueue_batch(queue_path, [review])',
+     BATCH + "test_batch_conflict_rolls_back_new_review_entries"),
+)
+
+
 # Replace the rounding decision only. Both mutants retain the original signature and input guards.
 ROUNDING_FAULTS = (
     ("round-ties-down", "numerator // denominator + int(2 * (numerator % denominator) > denominator)"),
@@ -318,7 +385,8 @@ def main() -> None:
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
-        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS) + list(PDF_FAULTS) + list(REPLAY_FAULTS)
+        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS]
+        edits.extend((*TAX_FAULTS, *QUEUE_FAULTS, *PDF_FAULTS, *REPLAY_FAULTS, *SIX_FAULTS))
         for relative, name, before, after, test_id in edits:
             source = (directory / relative).read_text(encoding="utf-8")
             if source.count(before) != 1:
@@ -333,7 +401,7 @@ def main() -> None:
         money = (directory / "invoice_money.py").read_text(encoding="utf-8")
         lossy = "def format_usd(cents: int) -> str:\n    return f'${cents / 100:.2f}'\n"
         trial(directory, "invoice_money.py", money, lossy, "float-display-rounding", MONEY_TEST)
-    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(PDF_FAULTS) + len(REPLAY_FAULTS) + len(ROUNDING_FAULTS) + 1
+    count = len(edits) + len(ROUNDING_FAULTS) + 1
     print(f"PASS {count} mutations; clean and restored controls passed")
 
 
