@@ -22,3 +22,5 @@ jobs:
           .venv/bin/python -B -m unittest discover -v
           .venv/bin/python -I -B scripts/verify_mutations.py
           .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt
+          .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt
+          .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_per_line_half_up.txt

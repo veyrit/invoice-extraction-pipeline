@@ -8,4 +8,4 @@ license-files = ["LICENSE"]
 dependencies = []
 
 [tool.setuptools]
-py-modules = ["invoice_pipeline", "invoice_money"]
+py-modules = ["invoice_pipeline", "invoice_money", "invoice_tax", "tax_rounding"]

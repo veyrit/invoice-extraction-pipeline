@@ -1,4 +1,4 @@
-"""Step 1. Extract a synthetic invoice locally and validate its USD subtotal."""
+"""Extract a synthetic USD invoice locally and check subtotal, tax and grand total."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Protocol
 
 from invoice_money import format_usd
+from invoice_tax import METHODS, compute_tax, rate_fraction
 
 # The grammar represents at most 16 whole-dollar digits and exactly two cents digits.
 MONEY = r"\$(0|[1-9][0-9]{0,15})\.([0-9]{2})"
@@ -45,11 +46,37 @@ class LocalMockExtractor:
         lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")
         if len(lines) < 3 or lines[0] != "SYNTHETIC INVOICE | USD":
             raise DocumentFormatError
-        return {
+        subtotal_index = 1
+        while subtotal_index < len(lines) and lines[subtotal_index].startswith("Item "):
+            subtotal_index += 1
+        if subtotal_index == 1 or subtotal_index == len(lines):
+            raise DocumentFormatError
+        record = {
             "currency": "USD",
-            "line_items_cents": [_amount(line, ITEM) for line in lines[1:-1]],
-            "declared_subtotal_cents": _amount(lines[-1], SUBTOTAL),
+            "line_items_cents": [_amount(line, ITEM) for line in lines[1:subtotal_index]],
+            "declared_subtotal_cents": _amount(lines[subtotal_index], SUBTOTAL),
         }
+        for line in lines[subtotal_index + 1:]:
+            label, separator, value = line.partition(" | ")
+            if not separator:
+                raise DocumentFormatError
+            if label == "Tax method":
+                record.setdefault("tax_method_declarations", []).append(value)
+                continue
+            if label == "Tax rate":
+                field = "tax_rate_percent"
+                extracted = value[:-1] if value.endswith("%") else None
+            elif label in ("Declared tax", "Declared grand total"):
+                field = "declared_tax_cents" if label == "Declared tax" else "declared_grand_total_cents"
+                try:
+                    extracted = _amount(value, re.compile(MONEY))
+                except DocumentFormatError:
+                    extracted = None
+            else:
+                raise DocumentFormatError
+            # Duplicate single-valued fields are invalid, even when values agree.
+            record[field] = extracted if field not in record else None
+        return record
 
 
 def _valid_cents(value: object) -> bool:
@@ -86,13 +113,124 @@ def validate_subtotal(record: object) -> dict:
     }
 
 
+def _unsupported() -> dict:
+    return _review("UNSUPPORTED_DOCUMENT",
+                   "The mock could not extract a complete, unambiguous synthetic USD invoice.")
+
+
+def process_subtotal_only(document: bytes, extractor: Extractor) -> dict:
+    """Run only the original Step 1 subtotal contract on its three-field record."""
+    try:
+        record = extractor.extract(document)
+    except DocumentFormatError:
+        return _unsupported()
+    return validate_subtotal(record)
+
+
+def _diagnostic(code: str, reason: str) -> dict:
+    return {"code": code, "reason": reason}
+
+
+def _record_amount(evidence: dict, field: str, cents: int) -> None:
+    evidence[field + "_cents"] = cents
+    evidence[field + "_usd"] = format_usd(cents)
+
+
+def _method(record: dict, diagnostics: list) -> str | None:
+    values = record.get("tax_method_declarations", [])
+    if type(values) is not list or not all(type(value) is str for value in values):
+        diagnostics.append(_diagnostic("INVALID_EXTRACTION", "Tax method declarations must be a list of strings."))
+    elif not values or (len(values) == 1 and not values[0].strip()):
+        diagnostics.append(_diagnostic("TAX_METHOD_MISSING", "The invoice declares no tax method."))
+    elif len(values) > 1:
+        diagnostics.append(_diagnostic("TAX_METHOD_AMBIGUOUS", "The invoice declares more than one tax method."))
+    elif values[0] not in METHODS:
+        diagnostics.append(_diagnostic("TAX_METHOD_UNSUPPORTED", "The declared tax method is unsupported."))
+    else:
+        return values[0]
+    return None
+
+
+def _declared(record: dict, field: str, label: str, diagnostics: list, evidence: dict) -> int | None:
+    key = field + "_cents"
+    if key not in record:
+        diagnostics.append(_diagnostic(field.upper() + "_MISSING", f"The invoice is missing its {label}."))
+    elif not _valid_cents(record[key]):
+        diagnostics.append(_diagnostic(field.upper() + "_INVALID", f"The {label} is invalid or ambiguous."))
+    else:
+        _record_amount(evidence, field, record[key])
+        return record[key]
+    return None
+
+
+def _compare(computed: int, declared: int, code: str, basis: str, field: str,
+             diagnostics: list) -> None:
+    if computed != declared:
+        diagnostics.append(_diagnostic(
+            code, f"{basis} is {format_usd(computed)}, but the declared {field} is {format_usd(declared)}."
+        ))
+
+
+def _invalid_full(result: dict) -> dict:
+    return {**result, "diagnostics": [_diagnostic(result["reason_code"], result["reason"])]}
+
+
+def validate_invoice(record: object) -> dict:
+    base = {"currency", "line_items_cents", "declared_subtotal_cents"}
+    tax = {"tax_method_declarations", "tax_rate_percent", "declared_tax_cents", "declared_grand_total_cents"}
+    if type(record) is not dict or record.keys() - (base | tax):
+        return _invalid_full(_review("INVALID_EXTRACTION", "Extraction does not match the USD invoice schema."))
+    subtotal = validate_subtotal({key: record[key] for key in base if key in record})
+    if "line_items_sum_cents" not in subtotal:
+        return _invalid_full(subtotal)
+    diagnostics = []
+    if subtotal["route"] == "human_review":
+        diagnostics.append(_diagnostic(subtotal["reason_code"], subtotal["reason"]))
+    evidence = {k: v for k, v in subtotal.items() if k not in ("route", "reason_code", "reason")}
+    method = _method(record, diagnostics)
+    if method is not None:
+        evidence["tax_method"] = method
+    rate = rate_fraction(record.get("tax_rate_percent"))
+    if "tax_rate_percent" not in record:
+        diagnostics.append(_diagnostic("TAX_RATE_MISSING", "The invoice declares no tax rate."))
+    elif rate is None:
+        diagnostics.append(_diagnostic("TAX_RATE_INVALID", "The tax rate is invalid or ambiguous."))
+    else:
+        evidence["tax_rate_percent"] = record["tax_rate_percent"]
+
+    declared_tax = _declared(record, "declared_tax", "declared tax", diagnostics, evidence)
+    grand = _declared(record, "declared_grand_total", "declared grand total", diagnostics, evidence)
+    computed_grand = None
+    if method is not None and rate is not None:
+        tax_cents = compute_tax(record["line_items_cents"], method, rate)
+        _record_amount(evidence, "computed_tax", tax_cents)
+        computed_grand = subtotal["line_items_sum_cents"] + tax_cents
+        _record_amount(evidence, "computed_grand_total", computed_grand)
+        if declared_tax is not None:
+            _compare(tax_cents, declared_tax, "TAX_MISMATCH", "Computed tax", "tax", diagnostics)
+    if declared_tax is not None:
+        component_sum = record["declared_subtotal_cents"] + declared_tax
+        _record_amount(evidence, "declared_subtotal_plus_tax", component_sum)
+        if grand is not None:
+            _compare(component_sum, grand, "GRAND_TOTAL_COMPONENT_MISMATCH",
+                     "Declared subtotal plus declared tax", "grand total", diagnostics)
+    if computed_grand is not None and grand is not None:
+        _compare(computed_grand, grand, "GRAND_TOTAL_MISMATCH",
+                 "Line-item sum plus computed tax", "grand total", diagnostics)
+    if diagnostics:
+        result = _review(diagnostics[0]["code"], diagnostics[0]["reason"])
+    else:
+        result = {"route": "arithmetic_checks_passed", "reason_code": "INVOICE_ARITHMETIC_MATCH",
+                  "reason": "The subtotal, tax and grand total satisfy the declared arithmetic rules."}
+    return {**evidence, **result, "diagnostics": diagnostics}
+
+
 def process_invoice(document: bytes, extractor: Extractor) -> dict:
     try:
         record = extractor.extract(document)
     except DocumentFormatError:
-        return _review("UNSUPPORTED_DOCUMENT",
-                       "The mock could not extract a complete, unambiguous synthetic USD invoice.")
-    return validate_subtotal(record)
+        return _invalid_full(_unsupported())
+    return validate_invoice(record)
 
 
 def main() -> int:

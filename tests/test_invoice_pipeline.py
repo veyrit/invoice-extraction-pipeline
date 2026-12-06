@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from invoice_money import format_usd
-from invoice_pipeline import LocalMockExtractor, process_invoice
+from invoice_pipeline import LocalMockExtractor, process_subtotal_only
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/synthetic/subtotal_mismatch.txt"
@@ -23,6 +23,11 @@ EXPECTED = {
 }
 
 
+MISSING_TAX_CODES = [
+    "TAX_METHOD_MISSING", "TAX_RATE_MISSING", "DECLARED_TAX_MISSING", "DECLARED_GRAND_TOTAL_MISSING",
+]
+
+
 class Replay:
     """Supply a provider response without crossing a network boundary."""
 
@@ -34,7 +39,7 @@ class Replay:
 
 
 def local(document):
-    return process_invoice(document, LocalMockExtractor())
+    return process_subtotal_only(document, LocalMockExtractor())
 
 
 class InvoiceTests(unittest.TestCase):
@@ -48,7 +53,11 @@ class InvoiceTests(unittest.TestCase):
             second = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=10, check=True)
             self.assertEqual(first.stderr, b"")
             self.assertEqual(first.stdout, second.stdout)
-            self.assertEqual(json.loads(first.stdout), EXPECTED)
+            self.assertEqual(local(original), EXPECTED)
+            routing = json.loads(first.stdout)
+            self.assertEqual({key: routing[key] for key in EXPECTED}, EXPECTED)
+            self.assertEqual([entry["code"] for entry in routing["diagnostics"]],
+                             ["SUBTOTAL_MISMATCH", *MISSING_TAX_CODES])
             self.assertEqual(invoice.read_bytes(), original)
             self.assertEqual(list(Path(tmp).iterdir()), [invoice])
 
@@ -73,11 +82,22 @@ class InvoiceTests(unittest.TestCase):
                         capture_output=True, timeout=10, check=True,
                     )
                     self.assertEqual(run.stderr, b"")
-                    self.assertEqual(json.loads(run.stdout), {
+                    checked_subtotal = {
                         "currency": "USD", "route": route, "reason_code": code, "reason": reason,
                         "line_items_sum_cents": 10100, "declared_subtotal_cents": declared,
                         "line_items_sum_usd": "$101.00", "declared_subtotal_usd": display,
-                    })
+                    }
+                    self.assertEqual(local(document), checked_subtotal)
+                    routed = json.loads(run.stdout)
+                    for field in ("currency", "line_items_sum_cents", "declared_subtotal_cents",
+                                  "line_items_sum_usd", "declared_subtotal_usd"):
+                        self.assertEqual(routed[field], checked_subtotal[field])
+                    self.assertEqual(routed["route"], "human_review")
+                    diagnostics = ([] if route == "subtotal_check_passed" else [code]) + MISSING_TAX_CODES
+                    self.assertEqual([entry["code"] for entry in routed["diagnostics"]], diagnostics)
+                    self.assertEqual(routed["reason_code"], diagnostics[0])
+                    if code == "SUBTOTAL_MISMATCH":
+                        self.assertEqual(routed["reason"], reason)
                     self.assertEqual(path.read_bytes(), document)
 
     def test_first_middle_last_and_reordering(self):
@@ -134,7 +154,7 @@ class InvoiceTests(unittest.TestCase):
         for record in wrong:
             with self.subTest(record=record):
                 try:
-                    result = process_invoice(b"untrusted", Replay(record))
+                    result = process_subtotal_only(b"untrusted", Replay(record))
                 except (TypeError, ValueError) as exc:
                     self.fail(f"Malformed provider data must yield a review decision: {exc}")
                 self.assertEqual(result["route"], "human_review")

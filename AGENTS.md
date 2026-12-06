@@ -7,8 +7,9 @@ multi-layout invoices, including PDFs. Keep the extraction provider replaceable.
 Validate its candidate fields against an explicit schema, recompute the
 subtotal, verify tax and grand total, and send each mismatch or ambiguity to a
 human review queue with a stable diagnostic code and the evidence for it.
-Document the supported layouts and rules against labeled examples. Step 1
-implements one text layout and the subtotal check.
+Document the supported layouts and rules against labeled examples. The Step 1
+text layout exercises the subtotal. Step 2 extends it with one invoice-wide
+tax rate, an explicit rounding method, declared tax and a declared grand total.
 
 Use CPython 3.13 and the MIT license with the notice
 `Copyright (c) 2026 veyrit`. Unit tests, CI and the Lenovo Debian 13
@@ -37,10 +38,39 @@ automatic corrections outside the release boundary.
   read-only review. Hold the checkpoint on a finding, incomplete review or
   changed candidate. Keep the staged Gitleaks hook active at commit time.
 
+## USD tax and grand-total contract
+
+Treat each item as a nonnegative, pre-tax USD line amount in integer cents.
+The document must declare one method and one percentage for the whole invoice.
+The synthetic profile accepts percentages from 0% through 100%, with up to
+six fractional decimal places. Read the percentage as an exact ratio. For
+example, 10% is 1/10. For a product of `n/d` cents, take the quotient and
+remainder of `n` divided by `d`. Add one cent if twice the remainder is at
+least `d`. This rounds a half-cent upward with integer arithmetic.
+
+| Declared method | Tax basis and rounding point |
+| --- | --- |
+| `SUBTOTAL_HALF_UP` | Sum all line amounts, multiply the sum by the rate and round once to cents. |
+| `PER_LINE_HALF_UP` | Multiply each line amount by the rate, round each line to cents, then sum the rounded amounts. |
+
+Compare the computed line sum to the declared subtotal and the computed tax
+to the declared tax. Check the grand total in two ways. Compare the declared
+grand total with the line sum plus computed tax, then check whether the
+declared subtotal plus declared tax also equals the declared grand total.
+Keep every discrepancy even when the declared figures agree with each other.
+Record cent amounts under their computed or declared names.
+
+An absent, blank, repeated or unsupported method sends the invoice to human review.
+Never choose a method because a declared total happens to match it. Missing
+tax evidence remains unknown. Only a complete, consistent document can emit
+`arithmetic_checks_passed`. A standalone subtotal result covers just that
+one check. These two methods describe the synthetic invoice contract and
+make no claim about jurisdiction-specific tax obligations.
+
 ## Local checks
 
 Run from the repository root. Bootstrap creates or reuses the repo-local
-CPython 3.13 environment. Step 1 has an empty third-party dependency set.
+CPython 3.13 environment. The first two slices use the standard library.
 
 ```sh
 export GIT_PAGER=cat
@@ -48,6 +78,8 @@ python3.13 -I -B scripts/bootstrap.py
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -I -B scripts/verify_mutations.py
 .venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/subtotal_mismatch.txt
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_per_line_half_up.txt
 ```
 
 The Step 1 harness enables the tracked hook in its checkout. In a fresh clone
