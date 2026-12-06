@@ -327,13 +327,16 @@ def _runs(data, width, height, fonts):
     return runs
 
 
-def read_pdf(raw: bytes) -> list[list[tuple[float, float, str]]]:
+def read_pdf(raw: bytes, *, reject_metadata: bool = False) -> list[list[tuple[float, float, str]]]:
     """Read visible ASCII text runs or return a typed review reason by exception."""
     _require(type(raw) is bytes)
     _require(len(raw) <= MAX_BYTES, UNSUPPORTED)
     try:
         _classic_xref(raw)
         reader = PdfReader(BytesIO(raw), strict=True, root_object_recovery_limit=0)
+        if reject_metadata:
+            # The replay evidence schema has no document-info or file-ID channel.
+            _require(set(reader.trailer) <= {"/Size", "/Root"}, UNSUPPORTED)
         pages = _pages(reader)
         fonts = [_fonts(page) for page, _, _ in pages]
         streams = [_contents(page) for page, _, _ in pages]

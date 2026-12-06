@@ -1,6 +1,7 @@
 """Extract a synthetic USD invoice from text or PDF and check its arithmetic."""
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -9,6 +10,7 @@ from typing import Protocol
 
 from invoice_money import format_usd
 from invoice_errors import DocumentFormatError, PdfReviewError
+from invoice_replay import MAX_PAYLOAD, MAX_SOURCE, ReplayError, grounded_record
 from invoice_tax import METHODS, compute_tax, rate_fraction
 
 # The grammar represents at most 16 whole-dollar digits and exactly two cents digits.
@@ -20,7 +22,7 @@ MAX_CENTS = 10**18 - 1
 
 class Extractor(Protocol):
     def extract(self, document: bytes) -> object:
-        """Return an untrusted record for independent validation."""
+        """Return a record from a trusted in-process extractor for arithmetic validation."""
         ...
 
 
@@ -39,9 +41,13 @@ class LocalMockExtractor:
         self.expect_pdf = expect_pdf
 
     def extract(self, document: bytes) -> object:
+        record, _ = self.extract_with_descriptions(document)
+        return record
+
+    def extract_with_descriptions(self, document: bytes, *, reject_metadata: bool = False) -> tuple[dict, list[str]]:
         if self.expect_pdf or document.startswith(b"%PDF"):
-            from invoice_pdf_layouts import extract_pdf
-            return extract_pdf(document)
+            from invoice_pdf_layouts import extract_pdf_with_descriptions
+            return extract_pdf_with_descriptions(document, reject_metadata=reject_metadata)
         try:
             text = document.decode("utf-8", errors="strict")
         except UnicodeDecodeError as exc:
@@ -79,7 +85,8 @@ class LocalMockExtractor:
                 raise DocumentFormatError
             # Duplicate single-valued fields are invalid, even when values agree.
             record[field] = extracted if field not in record else None
-        return record
+        names = [line.partition(" | ")[0] for line in lines[1:subtotal_index]]
+        return record, names
 
 
 def _valid_cents(value: object) -> bool:
@@ -235,6 +242,7 @@ def validate_invoice(record: object) -> dict:
 
 
 def process_invoice(document: bytes, extractor: Extractor) -> dict:
+    """Run a trusted in-process extractor. Use process_replay for untrusted wire output."""
     try:
         record = extractor.extract(document)
     except PdfReviewError as error:
@@ -244,9 +252,33 @@ def process_invoice(document: bytes, extractor: Extractor) -> dict:
     return validate_invoice(record)
 
 
+def process_replay(document: bytes, payload: bytes, *, expect_pdf: bool = False) -> dict:
+    """Validate one untrusted wire payload against the exact source bytes."""
+    try:
+        record = grounded_record(document, payload, LocalMockExtractor(expect_pdf=expect_pdf), _valid_cents)
+    except ReplayError as exc:
+        return _invalid_full(_review(exc.code, str(exc)))
+    return validate_invoice(record)
+
+
+def _read_replay_source(path: Path, need_digest: bool) -> tuple[bytes, str | None]:
+    with path.open("rb") as stream:
+        document = stream.read(MAX_SOURCE + 1)
+        if len(document) <= MAX_SOURCE or not need_digest:
+            return document, None
+        # The prefix proves the source exceeds the replay cap. Queue identity still
+        # covers every byte of this same opened file, even if its pathname changes.
+        hasher = hashlib.sha256(document)
+        for block in iter(lambda: stream.read(65_536), b""):
+            hasher.update(block)
+        return document, hasher.hexdigest()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("invoice", type=Path)
+    parser.add_argument("--replay-json", type=Path, metavar="CANDIDATE",
+                        help="validate offline structured output against this invoice")
     parser.add_argument("--queue", metavar="PATH", help="persist human-review results in this SQLite file")
     parser.add_argument("--source-document-id", metavar="ID", help="explicit source identifier for --queue")
     args = parser.parse_args()
@@ -258,16 +290,30 @@ def main() -> int:
             validate_source_document_id(args.source_document_id)
         except QueueError as exc:
             parser.error(str(exc))
+    oversized_digest = None
     try:
-        document = args.invoice.read_bytes()
+        if args.replay_json is None:
+            document = args.invoice.read_bytes()
+            result = process_invoice(document, LocalMockExtractor(expect_pdf=args.invoice.suffix.lower() == ".pdf"))
+        else:
+            document, oversized_digest = _read_replay_source(args.invoice, args.queue is not None)
+            with args.replay_json.open("rb") as stream:
+                payload = stream.read(MAX_PAYLOAD + 1)
+            result = process_replay(document, payload, expect_pdf=args.invoice.suffix.lower() == ".pdf")
     except OSError as exc:
-        print(f"Cannot read invoice: {exc}", file=sys.stderr)
+        kind = "invoice" if args.replay_json is None else "input"
+        print(f"Cannot read {kind}: {exc}", file=sys.stderr)
         return 2
-    result = process_invoice(document, LocalMockExtractor(expect_pdf=args.invoice.suffix.lower() == ".pdf"))
     if args.queue is not None and result["route"] == "human_review":
         try:
             check_destination(args.queue, args.invoice)
-            receipt = enqueue_review(args.queue, args.source_document_id, document, result)
+            if args.replay_json is not None:
+                check_destination(args.queue, args.replay_json)
+            if oversized_digest is None:
+                receipt = enqueue_review(args.queue, args.source_document_id, document, result)
+            else:
+                from review_queue import _enqueue_digest
+                receipt = _enqueue_digest(args.queue, args.source_document_id, oversized_digest, result)
         except (QueueError, OSError) as exc:
             print(f"Cannot persist review: {exc}", file=sys.stderr)
             return 3

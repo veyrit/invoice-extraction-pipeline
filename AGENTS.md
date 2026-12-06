@@ -30,8 +30,7 @@ automatic corrections outside the release boundary.
   currencies.
 - Commit only synthetic examples. Keep credentials, customer inputs, local
   environments, generated output and model transcripts outside Git.
-- Work only in this repository. Use compact vertical slices with a planning
-  target of approximately 18–25 steps across the project. Each slice pairs a
+- Work only in this repository. Use compact vertical slices through release. Each slice pairs a
   concrete document, expected result, implementation and executable checks.
   Include boundary cases and isolated mutations with passing clean controls.
 - Bound local headless Codex work to the named slice. Run deterministic gates
@@ -175,3 +174,58 @@ Before release, verify the adversarial fixtures and mutation failures, record
 the hosted CI runs and repeat the setup and result checks in a fresh Lenovo
 Debian 13 clone. Check the README, architecture diagram and demo against that
 revision. Track local, hosted and clean-room evidence separately in `STATE.md`.
+
+## Untrusted structured-output replay
+
+For a provider response, pass the original invoice bytes and the original UTF-8
+JSON bytes to `invoice_pipeline.process_replay(document, payload, expect_pdf=...)`.
+The CLI exposes this boundary as `INVOICE --replay-json CANDIDATE`. Keep the
+pre-parsed Python extractor and record-level validator for trusted in-process
+adapters and arithmetic tests. Decoding a candidate into a dict ahead of the
+wire boundary loses evidence such as duplicate keys.
+
+A candidate has exactly these keys. The checked-in
+`tests/fixtures/synthetic/replay/match.json` supplies a complete example.
+
+| Field | Admitted evidence |
+| --- | --- |
+| `currency` | `USD` as printed in the source |
+| `line_items` | 1–128 ordered objects with exactly `description` and `amount_cents`. Each unique description matches ASCII `Item [A-Z][0-9]{0,3}`. |
+| `declared_subtotal_cents`, `declared_tax_cents`, `declared_grand_total_cents` | Exact source declarations. All monetary inputs use integer cents in the range 0 through `10**18 - 1`. |
+| `tax_rate_percent`, `tax_method` | The source percentage string without its percent sign and the single supported method printed on the source. |
+| `metadata` | Exactly `source_sha256`, a lowercase hex SHA-256 of all original source bytes. The guard independently recomputes it. |
+
+Replay accepts up to 65,536 bytes of JSON, 16 levels of nesting, and 1 MiB of
+source. Integer tokens may contain at most 32 characters including a minus sign.
+A 32-character integer still has to satisfy the cent range for its field.
+Duplicate keys at any object depth, decimal or exponent-form numbers, and
+nonfinite numbers fail the wire gate. Booleans, missing or additional keys,
+unsupported descriptions, and free-form metadata fail the schema gate.
+Replay requires independent, complete extraction from the supported text or PDF.
+Both the proposal and the independent source extraction must satisfy the line-item
+limit. The invoice must declare its tax method exactly once. The proposal must name
+a supported method using a JSON string.
+PDF replay excludes trailer document information and file IDs. The source and
+candidate must agree on every field, including line order and descriptions.
+A source digest alone cannot establish agreement on an amount.
+
+A rejection emits `human_review` with a stable reason and no candidate amounts
+or instructions. The reason is `REPLAY_JSON_INVALID`, `REPLAY_SCHEMA_INVALID`,
+`REPLAY_SOURCE_UNSUPPORTED`, or `REPLAY_UNGROUNDED`. For a fully grounded
+candidate the existing validator recomputes tax and totals from source evidence.
+A real discrepancy retains its original diagnostics and amounts. The positive
+grammar deliberately sends ordinary descriptions outside this synthetic profile
+to review as well. This release makes no assessment of arbitrary natural-language
+intent. A passing result describes the arithmetic checks only.
+
+```sh
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt --replay-json tests/fixtures/synthetic/replay/match.json
+.venv/bin/python -B -m invoice_pipeline tests/fixtures/synthetic/tax_subtotal_half_up.txt --replay-json tests/fixtures/synthetic/replay/invented_amounts.json
+```
+
+The expected results are `arithmetic_checks_passed` with an 11-cent grand total
+and `human_review` with `REPLAY_UNGROUNDED`, respectively. The second packet
+has consistent arithmetic and invents a line amount. Explicit queue persistence
+uses the operator's source ID, the whole original invoice digest, and the trusted
+routing result. Multiple rejected packets for the same source pair can have the
+same diagnostic. Queue history records the routing evidence. Raw replay bytes stay outside the queue.

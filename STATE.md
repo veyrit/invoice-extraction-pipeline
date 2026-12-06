@@ -13,8 +13,7 @@ The release requires adversarial cases, mutation kills, hosted CI, a fresh
 Lenovo clone reproducing the results and a claims audit against the code,
 license, architecture diagram and walkthrough. Live-provider integration,
 payment or accounting actions and automatic correction are outside the
-current scope. Plan approximately 18–25 compact steps. Verify each slice
-before moving on.
+current scope. Verify each remaining release slice before moving on.
 
 ## Completed and verified on Huawei — Step 1
 
@@ -149,3 +148,61 @@ checkpoint and review packet. Hosted Actions and Lenovo Debian 13 clean-room
 execution require their own evidence. These controlled synthetic examples
 measure conformance to the two layouts only. The v1.0.0 claims audit and
 release remain open.
+
+## Step 4 Huawei checkpoint
+
+Operator transcript 206.txt records `fe9d058fbdc79784aba01b72e4328b40d77af664`,
+42 passing unit tests and 46 isolated mutation kills. Both synthetic PDF layouts
+used the hash-locked pypdf 6.21.4 wheel. The integrated review packet SHA-256 was
+`5dbcea006013a326a27f08104560cc2320f6790a0d26a59d8759fb9280272363`.
+That transcript covers the Huawei run.
+
+## Step 5 candidate and verification
+
+The replay CLI compares strict JSON with independent evidence from the exact
+source bytes before invoking the existing arithmetic validator. A source-grounded
+discrepancy and a provider fabrication have distinct outcomes and evidence.
+The local fixtures cover both a match and an internally consistent fabrication.
+The documented replay profile is deliberately narrower than the default local
+extractor. The provider integration is an offline raw-response interface.
+
+A Step 5 local checkpoint requires all existing tests and mutations, new replay
+tests and mutation kills with controls, independent CLI checks including reopened
+SQLite records, a complete static diff review, and the staged and history scans.
+The harness identifies the resulting commit and writes the observed checks
+under `.git/flagship2-step5/` in `receipt.json`. This file describes the gates.
+Use that receipt and the matching Git child for claims about a completed run.
+
+### First Step 5 review and revised candidate
+
+Huawei transcript 207.txt records 53 passing unit tests, 57 mutation kills with
+controls, and a hold at static review. In 208.txt both challenge strings and the
+packet SHA-256 match. The reviewer returned `FINDINGS` on packet
+`e64ed2229b3f30d810cf3dc9d3982c161f25a60232d6fa26985e1166b35f2d40`
+for diff `f0d3d928cdd3b566cfaf9b5e94512bdb3b7cdc051a71c48816db7b9ccc441521`.
+The observed Huawei HEAD was still the Step 4 commit.
+
+At that parent, `invoice_tax.METHODS` is a tuple containing the two supported
+method strings. A JSON array or object fails its membership check. The revised
+adapter explicitly checks for a string first. Regression cases exercise candidate
+method types and names, missing, repeated and unsupported methods in the source,
+signed and unsigned integer tokens at the 32/33-character boundary, and a valid
+128-item proposal for a 129-item source. The latter must fail at source validation
+before arithmetic. The revised candidate requires a fresh full-diff review and
+its own gate evidence before it can become the local checkpoint.
+
+## Remaining path to v1.0.0
+
+After the Step 5 receipt, the next slice adds queue list/inspect, notes and
+explicit human dispositions, plus deterministic batch processing and a SHA-256
+`manifest.json`. Discrepancies require a recorded human decision.
+
+Then build the offline 1.0.0 wheel and console entry point, verify an isolated
+install with `verify_installed.py`, run the synthetic cold throughput/memory
+benchmark and produce the README and deterministic `docs/architecture.svg`.
+
+The final gates require the public GitHub push, hosted `tests.yml` and
+`secret-scan.yml`, a fresh Debian 13 clone on Lenovo, wheel-byte comparison
+and benchmark verification, a roughly 52-second Huawei OBS walkthrough, the
+claims audit and the `v1.0.0` GitHub Release. Record measured timing and memory
+as observations from their respective machines.

@@ -66,31 +66,35 @@ def _money(text):
 
 def extract_pdf(raw: bytes) -> dict:
     """Return a complete extraction record. Monetary disagreements go to the shared validator."""
-    pages = read_pdf(raw)
+    record, _ = extract_pdf_with_descriptions(raw)
+    return record
+
+
+def extract_pdf_with_descriptions(raw: bytes, *, reject_metadata: bool = False) -> tuple[dict, list[str]]:
+    pages = read_pdf(raw, reject_metadata=reject_metadata)
     if len(pages) != 1:
         raise PdfReviewError("PDF_UNSUPPORTED_LAYOUT")
-    amounts = []
-    item_names = set()
+    items = {}  # Maps each unique printed label to its amount, in source order.
     summary = {}
     for label, value in _fields(pages[0]):
         if _ITEM.fullmatch(label):
-            if summary or label in item_names:
+            if summary or label in items:
                 raise PdfReviewError("PDF_INVALID_FIELD")
-            item_names.add(label)
-            amounts.append(_money(value))
+            items[label] = _money(value)
         elif label in _SUMMARY and label not in summary:
             summary[label] = value
         else:
             raise PdfReviewError("PDF_INVALID_FIELD")
-    if not amounts or summary.keys() != _SUMMARY:
+    if not items or summary.keys() != _SUMMARY:
         raise PdfReviewError("PDF_INVALID_FIELD")
     method = summary["Tax method"]
     rate = summary["Tax rate"]
     if (re.fullmatch(r"[A-Z][A-Z0-9_]{0,31}", method) is None or not rate.endswith("%")
             or rate_fraction(rate[:-1]) is None):
         raise PdfReviewError("PDF_INVALID_FIELD")
-    return {"currency": "USD", "line_items_cents": amounts,
+    record = {"currency": "USD", "line_items_cents": list(items.values()),
             "declared_subtotal_cents": _money(summary["Declared subtotal"]),
             "tax_method_declarations": [method], "tax_rate_percent": rate[:-1],
             "declared_tax_cents": _money(summary["Declared tax"]),
             "declared_grand_total_cents": _money(summary["Declared grand total"])}
+    return record, list(items)

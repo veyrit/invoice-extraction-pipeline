@@ -221,8 +221,13 @@ def _add_event(conn, source_document_id, content_hash, sequence, kind, note):
 
 def enqueue_review(db_path, source_document_id: str, document: bytes, routing: dict) -> dict:
     """Queue a human-review result once. Reject conflicting evidence on replay."""
-    validate_source_document_id(source_document_id)
     digest = content_sha256(document)
+    return _enqueue_digest(db_path, source_document_id, digest, routing)
+
+
+def _enqueue_digest(db_path, source_document_id: str, digest: str, routing: dict) -> dict:
+    """Store only a digest computed by the trusted input reader."""
+    validate_source_document_id(source_document_id)
     data = _routing_json(routing)
     key = (source_document_id, digest)
     with _transaction(db_path, create=True, write=True) as conn:

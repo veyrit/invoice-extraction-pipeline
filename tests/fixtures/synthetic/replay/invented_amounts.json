@@ -1,0 +1,21 @@
+{
+  "currency": "USD",
+  "line_items": [
+    {
+      "description": "Item A",
+      "amount_cents": 15
+    },
+    {
+      "description": "Item B",
+      "amount_cents": 5
+    }
+  ],
+  "declared_subtotal_cents": 20,
+  "tax_rate_percent": "10",
+  "tax_method": "SUBTOTAL_HALF_UP",
+  "declared_tax_cents": 2,
+  "declared_grand_total_cents": 22,
+  "metadata": {
+    "source_sha256": "dad1cf8e6ee1632bdccb7c029b24182bb44d69232a546c7bbc0eb3ec994f26c1"
+  }
+}

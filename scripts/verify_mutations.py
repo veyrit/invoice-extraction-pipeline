@@ -1,4 +1,4 @@
-"""Prove named tests detect faults in disposable copies of the arithmetic, review-queue and PDF slices."""
+"""Prove named tests detect faults in disposable copies of the arithmetic, review-queue and extraction slices."""
 
 import ast
 import json
@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "invoice_pipeline.py", "invoice_money.py", "invoice_tax.py", "tax_rounding.py", "tests/__init__.py",
     "review_queue.py", "document_identity.py", "tests/test_review_queue.py",
+    "invoice_replay.py", "tests/test_invoice_replay.py",
+    "tests/fixtures/synthetic/replay/match.json", "tests/fixtures/synthetic/replay/invented_amounts.json",
     "invoice_errors.py", "invoice_pdf_reader.py", "invoice_pdf_layouts.py", "pdf_money.py", "tests/test_pdf_invoice.py",
     "tests/pdf_fixtures.py", "tests/fixtures/synthetic/invoice_labeled.pdf", "tests/fixtures/synthetic/invoice_table.pdf",
     "tests/test_invoice_tax.py", "tests/fixtures/synthetic/tax_subtotal_half_up.txt",
@@ -164,6 +166,65 @@ PDF_FAULTS = (
 )
 
 
+
+
+REPLAY = "tests.test_invoice_replay.ReplayTests."
+REPLAY_FAULTS = (
+    ("invoice_replay.py", "replay-last-key-wins",
+     'if key in result:', 'if False:',
+     REPLAY + "test_raw_parser_duplicates_and_non_json_numbers"),
+    ("invoice_replay.py", "replay-coerce-float",
+     'parse_float=_reject_numeric', 'parse_float=lambda token: int(float(token))',
+     REPLAY + "test_raw_parser_duplicates_and_non_json_numbers"),
+    ("invoice_replay.py", "replay-admit-nonfinite",
+     'parse_constant=_reject_numeric', 'parse_constant=lambda token: 10',
+     REPLAY + "test_raw_parser_duplicates_and_non_json_numbers"),
+    ("invoice_replay.py", "replay-loose-object-fields",
+     'value.keys() != FIELDS', 'not FIELDS <= value.keys()',
+     REPLAY + "test_exact_types_fields_and_bounds"),
+    ("invoice_replay.py", "replay-allow-boolean-cents",
+     'not all(valid_cents(value[key]) for key in MONEY_FIELDS)', 'not all(valid_cents(int(value[key])) if type(value[key]) is bool else valid_cents(value[key]) for key in MONEY_FIELDS)',
+     REPLAY + "test_exact_types_fields_and_bounds"),
+    ("invoice_replay.py", "replay-admit-free-form-labels",
+     ' or DESCRIPTION.fullmatch(name) is None', '',
+     REPLAY + "test_instruction_text_cannot_become_control_or_amounts"),
+    ("invoice_replay.py", "replay-admit-ungrounded-fields",
+     'if candidate != expected:', 'if False:',
+     REPLAY + "test_comparison_includes_every_amount_order_and_raw_source_identity"),
+    ("invoice_replay.py", "replay-trust-provider-hash",
+     '"metadata": {"source_sha256": content_sha256(document)}', '"metadata": candidate["metadata"]',
+     REPLAY + "test_comparison_includes_every_amount_order_and_raw_source_identity"),
+    ("invoice_replay.py", "replay-accept-deep-json",
+     'if depth > MAX_DEPTH:', 'if depth > MAX_DEPTH + 1:',
+     REPLAY + "test_nesting_limit_counts_structure_only"),
+    ("invoice_replay.py", "replay-oversize-payload",
+     'len(payload) > MAX_PAYLOAD', 'len(payload) > MAX_PAYLOAD + 1',
+     REPLAY + "test_exact_packet_limit_and_one_byte_over"),
+    ("invoice_replay.py", "replay-missing-line-limit",
+     'not 1 <= len(items) <= MAX_ITEMS', 'not 1 <= len(items)',
+     REPLAY + "test_line_limit_checks_a_complete_source"),
+    ("invoice_replay.py", "replay-lookup-nonstring-tax-method",
+     'type(value["tax_method"]) is not str or ', '',
+     REPLAY + "test_candidate_tax_method_type_and_membership"),
+    ("invoice_replay.py", "replay-admit-unknown-tax-method",
+     ' or value["tax_method"] not in METHODS', '',
+     REPLAY + "test_candidate_tax_method_type_and_membership"),
+    ("invoice_replay.py", "replay-use-first-tax-declaration",
+     'len(record["tax_method_declarations"]) != 1', 'len(record["tax_method_declarations"]) == 0',
+     REPLAY + "test_source_requires_exactly_one_supported_tax_method"),
+    ("invoice_replay.py", "replay-truncate-grounded-lines",
+     'zip(names, record["line_items_cents"], strict=True)',
+     'zip(names[:MAX_ITEMS], record["line_items_cents"][:MAX_ITEMS], strict=True)',
+     REPLAY + "test_line_limit_checks_a_complete_source"),
+    ("invoice_replay.py", "replay-allow-33-character-integer",
+     'if len(token) > 32:', 'if len(token) > 33:',
+     REPLAY + "test_integer_tokens_at_wire_length_boundary"),
+    ("invoice_replay.py", "replay-reject-32-character-integer",
+     'if len(token) > 32:', 'if len(token) >= 32:',
+     REPLAY + "test_integer_tokens_at_wire_length_boundary"),
+)
+
+
 # Replace the rounding decision only. Both mutants retain the original signature and input guards.
 ROUNDING_FAULTS = (
     ("round-ties-down", "numerator // denominator + int(2 * (numerator % denominator) > denominator)"),
@@ -257,7 +318,7 @@ def main() -> None:
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
-        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS) + list(PDF_FAULTS)
+        edits = [("invoice_pipeline.py", *spec) for spec in FAULTS] + list(TAX_FAULTS) + list(QUEUE_FAULTS) + list(PDF_FAULTS) + list(REPLAY_FAULTS)
         for relative, name, before, after, test_id in edits:
             source = (directory / relative).read_text(encoding="utf-8")
             if source.count(before) != 1:
@@ -272,7 +333,7 @@ def main() -> None:
         money = (directory / "invoice_money.py").read_text(encoding="utf-8")
         lossy = "def format_usd(cents: int) -> str:\n    return f'${cents / 100:.2f}'\n"
         trial(directory, "invoice_money.py", money, lossy, "float-display-rounding", MONEY_TEST)
-    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(PDF_FAULTS) + len(ROUNDING_FAULTS) + 1
+    count = len(FAULTS) + len(TAX_FAULTS) + len(QUEUE_FAULTS) + len(PDF_FAULTS) + len(REPLAY_FAULTS) + len(ROUNDING_FAULTS) + 1
     print(f"PASS {count} mutations; clean and restored controls passed")
 
 
